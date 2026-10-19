@@ -11,12 +11,12 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { Authenticated } from '../../common/decorators/authenticated.decorator';
-import { Roles } from '../../common/decorators/roles.decorator';
+
+import { Authenticated, Roles } from '../../common/decorators/access.decorator';
 import { SCHEDULE_MANAGERS } from '../../common/enums/role.enum';
+import { RolesGuard } from '../../common/guards/roles.guard';
 import type { RequestWithContext } from '../../common/interfaces/request-context.interface';
 import { forwardedRequestContext } from '../../common/utils/request.util';
-import { RolesGuard } from '../../common/guards/roles.guard';
 import {
   BulkApproveScheduleDto,
   CreateScheduleRequestDto,
@@ -24,12 +24,20 @@ import {
   ResubmitScheduleRequestDto,
   UpdateScheduleEntriesDto,
 } from './dto/schedule.dto';
+import { ScheduleReviewService } from './schedule-review.service';
 import { ScheduleService } from './schedule.service';
 
+/**
+ * Lịch làm việc theo tháng: nhân viên đăng ký và gửi lại, quản lý duyệt, sửa, xóa và xem
+ * heatmap.
+ */
 @Controller('api/workschedule')
 @UseGuards(RolesGuard)
 export class ScheduleController {
-  constructor(private readonly schedules: ScheduleService) {}
+  constructor(
+    private readonly scheduleService: ScheduleService,
+    private readonly scheduleReviewService: ScheduleReviewService,
+  ) {}
 
   @Get('schedule/pending')
   @Roles(...SCHEDULE_MANAGERS)
@@ -37,7 +45,10 @@ export class ScheduleController {
     @Query() query: Record<string, string>,
     @Req() request: RequestWithContext,
   ) {
-    return this.schedules.getPending(query, forwardedRequestContext(request));
+    return this.scheduleReviewService.getPending(
+      query,
+      forwardedRequestContext(request),
+    );
   }
 
   @Get('schedule/all')
@@ -46,14 +57,17 @@ export class ScheduleController {
     @Query() query: Record<string, string>,
     @Req() request: RequestWithContext,
   ) {
-    return this.schedules.getAll(query, forwardedRequestContext(request));
+    return this.scheduleReviewService.getAll(
+      query,
+      forwardedRequestContext(request),
+    );
   }
 
   @Post('schedule/requests/:id/approve')
   @HttpCode(200)
   @Roles(...SCHEDULE_MANAGERS)
   approve(@Param('id') id: string, @Req() request: RequestWithContext) {
-    return this.schedules.approve(id, request.user!);
+    return this.scheduleReviewService.approve(id, request.user!);
   }
 
   @Post('schedule/requests/:id/reject')
@@ -64,7 +78,7 @@ export class ScheduleController {
     @Body() dto: RejectScheduleRequestDto,
     @Req() request: RequestWithContext,
   ) {
-    return this.schedules.reject(id, dto, request.user!);
+    return this.scheduleReviewService.reject(id, dto, request.user!);
   }
 
   @Post('schedule/requests/bulk-approve')
@@ -74,13 +88,13 @@ export class ScheduleController {
     @Body() dto: BulkApproveScheduleDto,
     @Req() request: RequestWithContext,
   ) {
-    return this.schedules.bulkApprove(dto, request.user!);
+    return this.scheduleReviewService.bulkApprove(dto, request.user!);
   }
 
   @Get('schedule/heatmap')
   @Roles(...SCHEDULE_MANAGERS)
   heatmap(@Query() query: Record<string, string>) {
-    return this.schedules.heatmap(query);
+    return this.scheduleReviewService.heatmap(query);
   }
 
   @Get('schedule/monthly-overview')
@@ -89,7 +103,7 @@ export class ScheduleController {
     @Query('month') month: string,
     @Req() request: RequestWithContext,
   ) {
-    return this.schedules.monthlyOverview(month, request.user!);
+    return this.scheduleService.monthlyOverview(month, request.user!);
   }
 
   @Get('schedule/my')
@@ -98,7 +112,7 @@ export class ScheduleController {
     @Query() query: Record<string, string>,
     @Req() request: RequestWithContext,
   ) {
-    return this.schedules.getMine(query, request.user!);
+    return this.scheduleService.getMine(query, request.user!);
   }
 
   @Post('schedule/requests')
@@ -107,7 +121,7 @@ export class ScheduleController {
     @Body() dto: CreateScheduleRequestDto,
     @Req() request: RequestWithContext,
   ) {
-    return this.schedules.create(dto, request.user!);
+    return this.scheduleService.create(dto, request.user!);
   }
 
   @Post('schedule/requests/:id/resubmit')
@@ -118,24 +132,27 @@ export class ScheduleController {
     @Body() dto: ResubmitScheduleRequestDto,
     @Req() request: RequestWithContext,
   ) {
-    return this.schedules.resubmit(id, dto, request.user!);
+    return this.scheduleService.resubmit(id, dto, request.user!);
   }
 
   @Get('schedule/requests/:id')
   @Roles(...SCHEDULE_MANAGERS)
   info(@Param('id') id: string, @Req() request: RequestWithContext) {
-    return this.schedules.getInfo(id, forwardedRequestContext(request));
+    return this.scheduleReviewService.getInfo(
+      id,
+      forwardedRequestContext(request),
+    );
   }
 
   @Patch('schedule/requests/:id')
   @Roles(...SCHEDULE_MANAGERS)
   update(@Param('id') id: string, @Body() dto: UpdateScheduleEntriesDto) {
-    return this.schedules.update(id, dto);
+    return this.scheduleReviewService.update(id, dto);
   }
 
   @Delete('schedule/requests/:id')
   @Roles(...SCHEDULE_MANAGERS)
   remove(@Param('id') id: string) {
-    return this.schedules.remove(id);
+    return this.scheduleReviewService.remove(id);
   }
 }

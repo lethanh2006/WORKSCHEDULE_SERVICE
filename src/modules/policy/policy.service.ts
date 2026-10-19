@@ -3,28 +3,20 @@ import {
   Injectable,
   InternalServerErrorException,
 } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import type { Model } from 'mongoose';
-import { authenticatedUserId } from '../../common/utils/authenticated-user.util';
+
 import { type AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
-import {
-  WorkPolicy,
-  WORK_POLICY_SINGLETON_KEY,
-  type WorkPolicyDocument,
-} from '../../schemas/work-policy.schema';
-import { UpdatePolicyDto } from './dto/update-policy.dto';
 import {
   endOfVietnamMonth,
   policyScheduleMonth,
   vietnamDateKey,
-} from '../../utils/schedule-month';
+} from '../../common/utils/schedule-month';
+import type { WorkPolicyRow } from '../../repositories/rows';
+import { WorkPolicyRepository } from '../../repositories/work-policy.repository';
+import { UpdatePolicyDto } from './dto/update-policy.dto';
 
 @Injectable()
 export class PolicyService {
-  constructor(
-    @InjectModel(WorkPolicy.name)
-    private readonly policyModel: Model<WorkPolicyDocument>,
-  ) {}
+  constructor(private readonly policies: WorkPolicyRepository) {}
 
   async getPolicy() {
     const policy = await this.getActivePolicy();
@@ -78,18 +70,12 @@ export class PolicyService {
       }
     }
 
-    const policy = await this.policyModel.findOneAndUpdate(
-      { _id: current._id, singleton_key: WORK_POLICY_SINGLETON_KEY },
-      {
-        $set: {
-          registration_start: registrationStart,
-          registration_end: registrationEnd,
-          locked: typeof dto.locked === 'boolean' ? dto.locked : current.locked,
-          updated_by: authenticatedUserId(user),
-        },
-      },
-      { new: true, runValidators: true },
-    );
+    const policy = await this.policies.update(current._id, {
+      registration_start: registrationStart,
+      registration_end: registrationEnd,
+      locked: typeof dto.locked === 'boolean' ? dto.locked : current.locked,
+      updated_by: user._id,
+    });
     if (!policy) {
       throw new InternalServerErrorException({
         success: false,
@@ -99,39 +85,14 @@ export class PolicyService {
     return { success: true, data: this.serializePolicy(policy) };
   }
 
-  async getActivePolicy(): Promise<WorkPolicyDocument> {
-    const singleton = await this.policyModel.findOne({
-      singleton_key: WORK_POLICY_SINGLETON_KEY,
-    });
-    if (singleton) return singleton;
-
-    try {
-      const legacy = await this.policyModel.findOneAndUpdate(
-        { singleton_key: { $exists: false } },
-        { $set: { singleton_key: WORK_POLICY_SINGLETON_KEY } },
-        { new: true },
-      );
-      if (legacy) return legacy;
-    } catch (error: unknown) {
-      if (!this.isDuplicateKeyError(error)) throw error;
-      const claimed = await this.policyModel.findOne({
-        singleton_key: WORK_POLICY_SINGLETON_KEY,
-      });
-      if (claimed) return claimed;
-    }
+  async getActivePolicy(): Promise<WorkPolicyRow> {
+    const existing = await this.policies.findSingleton();
+    if (existing) return existing;
 
     const now = new Date();
-    const created = await this.policyModel.findOneAndUpdate(
-      { singleton_key: WORK_POLICY_SINGLETON_KEY },
-      {
-        $setOnInsert: {
-          singleton_key: WORK_POLICY_SINGLETON_KEY,
-          registration_start: now,
-          registration_end: endOfVietnamMonth(now),
-          locked: true,
-        },
-      },
-      { new: true, upsert: true, setDefaultsOnInsert: true },
+    const created = await this.policies.createDefault(
+      now,
+      endOfVietnamMonth(now),
     );
     if (!created) {
       throw new InternalServerErrorException({
@@ -142,21 +103,10 @@ export class PolicyService {
     return created;
   }
 
-  private isDuplicateKeyError(error: unknown): boolean {
-    return (
-      typeof error === 'object' &&
-      error !== null &&
-      'code' in error &&
-      (error as { code?: unknown }).code === 11000
-    );
-  }
-
-  private serializePolicy(policy: WorkPolicyDocument) {
-    const data =
-      typeof policy.toObject === 'function' ? policy.toObject() : policy;
+  private serializePolicy(policy: WorkPolicyRow) {
     const scheduleMonth = policyScheduleMonth(policy);
     return {
-      ...data,
+      ...policy,
       schedule_month: scheduleMonth,
       locked: policy.locked || !scheduleMonth,
     };

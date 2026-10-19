@@ -8,25 +8,26 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { Authenticated } from '../../common/decorators/authenticated.decorator';
-import { Roles } from '../../common/decorators/roles.decorator';
+
+import { Authenticated, Roles } from '../../common/decorators/access.decorator';
 import { SCHEDULE_MANAGERS } from '../../common/enums/role.enum';
+import { RolesGuard } from '../../common/guards/roles.guard';
 import type { RequestWithContext } from '../../common/interfaces/request-context.interface';
 import { forwardedRequestContext } from '../../common/utils/request.util';
-import { RolesGuard } from '../../common/guards/roles.guard';
 import { AttendanceService } from './attendance.service';
 import { ScanAttendanceDto } from './dto/scan-attendance.dto';
 
+/** Chấm công: nhân viên quét QR và xem lịch sử của mình; quản lý tạo mã QR và xem báo cáo. */
 @Controller('api/workschedule/attendance')
 @UseGuards(RolesGuard)
 export class AttendanceController {
-  constructor(private readonly attendance: AttendanceService) {}
+  constructor(private readonly attendanceService: AttendanceService) {}
 
   @Post('scan')
   @HttpCode(200)
   @Authenticated()
   scan(@Body() dto: ScanAttendanceDto, @Req() request: RequestWithContext) {
-    return this.attendance.scan(dto, request.user!);
+    return this.attendanceService.scan(dto, request.user!);
   }
 
   @Get('my')
@@ -35,19 +36,19 @@ export class AttendanceController {
     @Query() query: Record<string, string>,
     @Req() request: RequestWithContext,
   ) {
-    return this.attendance.getMine(query, request.user!);
+    return this.attendanceService.getMine(query, request.user!);
   }
 
   @Post('qr/generate')
   @Roles(...SCHEDULE_MANAGERS)
   generate() {
-    return this.attendance.generateQrToken();
+    return this.attendanceService.generateQrToken();
   }
 
   @Get('today')
   @Roles(...SCHEDULE_MANAGERS)
   today(@Req() request: RequestWithContext) {
-    return this.attendance.getToday(forwardedRequestContext(request));
+    return this.attendanceService.getToday(forwardedRequestContext(request));
   }
 
   @Get('report')
@@ -56,6 +57,9 @@ export class AttendanceController {
     @Query() query: Record<string, string>,
     @Req() request: RequestWithContext,
   ) {
-    return this.attendance.getReport(query, forwardedRequestContext(request));
+    return this.attendanceService.getReport(
+      query,
+      forwardedRequestContext(request),
+    );
   }
 }

@@ -1,4 +1,5 @@
-import { scheduleMonthRange } from '../../../utils/schedule-month';
+import { inputText } from '../../common/utils/input-text';
+import { scheduleMonthRange } from '../../common/utils/schedule-month';
 
 export type ScheduleEntryInput = {
   date?: unknown;
@@ -38,7 +39,7 @@ export const normalizeScheduleEntries = (
   const normalized: NormalizedScheduleEntry[] = [];
 
   for (const rawEntry of entries as ScheduleEntryInput[]) {
-    const inputDate = String(rawEntry?.date || '');
+    const inputDate = inputText(rawEntry?.date);
     const dateKeyInput = inputDate.slice(0, 10);
     const date = new Date(dateKeyInput);
     if (
@@ -61,14 +62,14 @@ export const normalizeScheduleEntries = (
     }
     seenDates.add(dateKey);
 
-    const type = String(rawEntry?.type || '');
+    const type = inputText(rawEntry?.type);
     if (!ENTRY_TYPES.has(type)) {
       return {
         message: `Hình thức làm việc của ngày ${dateKey} không hợp lệ.`,
       };
     }
 
-    const period = String(rawEntry?.period || 'full_day');
+    const period = inputText(rawEntry?.period, 'full_day');
     if (!ENTRY_PERIODS.has(period)) {
       return { message: `Ca làm của ngày ${dateKey} không hợp lệ.` };
     }

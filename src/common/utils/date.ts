@@ -1,9 +1,4 @@
-export function isMonday(dateString: string): boolean {
-  const d = new Date(dateString);
-  return d.getUTCDay() === 1;
-}
-
-export function getDateOfISOWeek(w: number, y: number): Date {
+function getDateOfISOWeek(w: number, y: number): Date {
   const simple = new Date(Date.UTC(y, 0, 1 + (w - 1) * 7));
   const dow = simple.getUTCDay();
   const ISOweekStart = simple;
@@ -22,7 +17,7 @@ export function parseIsoWeek(isoWeekStr: string): Date | null {
   return getDateOfISOWeek(week, year);
 }
 
-export function getWeekStartRange(monday: Date): { $gte: Date; $lt: Date } {
+export function getWeekStartRange(monday: Date): { from: Date; to: Date } {
   const start = new Date(monday);
   start.setUTCDate(start.getUTCDate() - 1);
   start.setUTCHours(0, 0, 0, 0);
@@ -31,5 +26,5 @@ export function getWeekStartRange(monday: Date): { $gte: Date; $lt: Date } {
   end.setUTCDate(end.getUTCDate() + 1);
   end.setUTCHours(0, 0, 0, 0);
 
-  return { $gte: start, $lt: end };
+  return { from: start, to: end };
 }

@@ -1,40 +1,46 @@
+import { randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   HttpException,
   HttpStatus,
   Injectable,
 } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { randomBytes } from 'node:crypto';
-import type { Model } from 'mongoose';
-import { authenticatedUserId } from '../../common/utils/authenticated-user.util';
+
 import { type AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import type { ForwardedRequestContext } from '../../common/utils/request.util';
-import { AttendanceQrToken } from '../../schemas/attendance-qr-token.schema';
-import { AttendanceRecord } from '../../schemas/attendance-record.schema';
-import { ScheduleEntry } from '../../schemas/schedule-entry.schema';
-import { ScheduleRequest } from '../../schemas/schedule-request.schema';
+import { AttendanceRecordRepository } from '../../repositories/attendance-record.repository';
+import { QrTokenRepository } from '../../repositories/qr-token.repository';
+import type { AttendanceRecordRow, DateRange } from '../../repositories/rows';
+import { ScheduleEntryRepository } from '../../repositories/schedule-entry.repository';
+import { ScheduleRequestRepository } from '../../repositories/schedule-request.repository';
 import { UserClientService } from '../user-client/user-client.service';
 import { ScanAttendanceDto } from './dto/scan-attendance.dto';
+
+function dateRange(query: Record<string, string>): DateRange {
+  return {
+    ...(query.from ? { from: new Date(query.from) } : {}),
+    ...(query.to ? { to: new Date(query.to) } : {}),
+  };
+}
 
 @Injectable()
 export class AttendanceService {
   constructor(
-    @InjectModel(AttendanceQrToken.name) private readonly tokens: Model<any>,
-    @InjectModel(AttendanceRecord.name) private readonly attendance: Model<any>,
-    @InjectModel(ScheduleEntry.name) private readonly entries: Model<any>,
-    @InjectModel(ScheduleRequest.name) private readonly requests: Model<any>,
-    private readonly users: UserClientService,
+    private readonly qrTokens: QrTokenRepository,
+    private readonly attendanceRecords: AttendanceRecordRepository,
+    private readonly entries: ScheduleEntryRepository,
+    private readonly requests: ScheduleRequestRepository,
+    private readonly userClient: UserClientService,
   ) {}
 
   async generateQrToken() {
     try {
       const now = new Date();
-      const token = await this.tokens.create({
-        token: randomBytes(32).toString('hex'),
-        date: this.vietnamDate(now),
-        expires_at: new Date(now.getTime() + 30_000),
-      });
+      const token = await this.qrTokens.issue(
+        randomBytes(32).toString('hex'),
+        this.vietnamDate(now),
+        new Date(now.getTime() + 30_000),
+      );
       return { success: true, data: token };
     } catch {
       this.fail('Lỗi hệ thống');
@@ -43,14 +49,10 @@ export class AttendanceService {
 
   async scan(dto: ScanAttendanceDto, user: AuthenticatedUser) {
     try {
-      const userId = authenticatedUserId(user);
+      const userId = user._id;
       const now = new Date();
       const today = this.vietnamDate(now);
-      const candidate = await this.tokens.findOne({
-        token: dto.token,
-        date: today,
-        expires_at: { $gt: now },
-      });
+      const candidate = await this.qrTokens.findValid(dto.token, today, now);
       if (!candidate) {
         throw new BadRequestException({
           success: false,
@@ -58,15 +60,10 @@ export class AttendanceService {
         });
       }
 
-      const requests = await this.requests.find({
-        employee_id: userId,
-        status: 'approved',
-      });
-      const office = await this.entries.findOne({
-        request_id: { $in: requests.map((request) => request._id) },
-        date: today,
-        type: 'office',
-      });
+      const office = await this.entries.findOfficeEntry(
+        await this.requests.approvedIdsOf(userId),
+        today,
+      );
       if (!office) {
         throw new BadRequestException({
           success: false,
@@ -75,11 +72,7 @@ export class AttendanceService {
         });
       }
 
-      let record = await this.attendance.findOne({
-        employee_id: userId,
-        date: today,
-        source: 'qr',
-      });
+      let record = await this.attendanceRecords.findQrRecord(userId, today);
       if (record?.check_out_at) {
         throw new BadRequestException({
           success: false,
@@ -96,68 +89,25 @@ export class AttendanceService {
 
       const scannedAt = new Date();
       if (!record) {
-        try {
-          record = await this.attendance.findOneAndUpdate(
-            {
-              employee_id: userId,
-              date: today,
-              source: 'qr',
-              check_in_at: { $exists: false },
-              check_in_token_id: { $ne: candidate._id },
-              check_out_at: { $exists: false },
-              check_out_token_id: { $ne: candidate._id },
-            },
-            {
-              $set: {
-                schedule_type: 'office',
-                check_in_at: scannedAt,
-                check_in_token_id: candidate._id,
-              },
-              $setOnInsert: {
-                employee_id: userId,
-                date: today,
-                source: 'qr',
-              },
-            },
-            {
-              new: true,
-              upsert: true,
-              runValidators: true,
-              setDefaultsOnInsert: true,
-            },
-          );
-        } catch (error) {
-          if (this.isDuplicateKeyError(error)) {
-            throw new BadRequestException({
-              success: false,
-              message: 'Bạn đã check-in hoặc đã sử dụng mã QR này',
-            });
-          }
-          throw error;
-        }
+        record = await this.attendanceRecords.checkIn(
+          userId,
+          today,
+          candidate._id,
+          scannedAt,
+        );
         if (!record) {
           throw new BadRequestException({
             success: false,
-            message: 'Trạng thái chấm công đã thay đổi, vui lòng thử lại',
+            message: 'Bạn đã check-in hoặc đã sử dụng mã QR này',
           });
         }
         return { success: true, message: 'Check-in thành công', data: record };
       }
 
-      const checkedOut = await this.attendance.findOneAndUpdate(
-        {
-          _id: record._id,
-          check_out_at: { $exists: false },
-          check_in_token_id: { $ne: candidate._id },
-          check_out_token_id: { $ne: candidate._id },
-        },
-        {
-          $set: {
-            check_out_at: scannedAt,
-            check_out_token_id: candidate._id,
-          },
-        },
-        { new: true, runValidators: true },
+      const checkedOut = await this.attendanceRecords.checkOut(
+        record._id,
+        candidate._id,
+        scannedAt,
       );
       if (!checkedOut) {
         throw new BadRequestException({
@@ -178,18 +128,10 @@ export class AttendanceService {
 
   async getMine(query: Record<string, string>, user: AuthenticatedUser) {
     try {
-      const filter: any = { employee_id: authenticatedUserId(user) };
-      if (query.from || query.to) {
-        filter.date = {};
-        if (query.from) filter.date.$gte = new Date(query.from);
-        if (query.to) filter.date.$lte = new Date(query.to);
-      }
-      const rows = await this.attendance
-        .find(filter)
-        .sort({ date: -1 })
-        .limit(100)
-        .lean()
-        .exec();
+      const rows = await this.attendanceRecords.listMine(
+        user._id,
+        dateRange(query),
+      );
       const data = rows.map((row) => ({ ...row, employee: user }));
       return { success: true, count: data.length, data };
     } catch {
@@ -199,11 +141,10 @@ export class AttendanceService {
 
   async getToday(context: ForwardedRequestContext) {
     try {
-      const rows = await this.attendance.find({
-        date: this.vietnamDate(new Date()),
-        check_in_at: { $exists: true },
-      });
-      const data = await this.users.enrichRows(rows, context);
+      const rows = await this.attendanceRecords.listCheckedIn(
+        this.vietnamDate(new Date()),
+      );
+      const data = await this.userClient.enrichRows(rows, context);
       return { success: true, count: data.length, data };
     } catch {
       this.fail('Lỗi hệ thống');
@@ -215,15 +156,11 @@ export class AttendanceService {
     context: ForwardedRequestContext,
   ) {
     try {
-      const filter: any = {};
-      if (query.employee_id) filter.employee_id = query.employee_id;
-      if (query.from || query.to) {
-        filter.date = {};
-        if (query.from) filter.date.$gte = new Date(query.from);
-        if (query.to) filter.date.$lte = new Date(query.to);
-      }
-      const rows = await this.attendance.find(filter).sort({ date: -1 });
-      const data = await this.users.enrichRows(rows, context);
+      const rows = await this.attendanceRecords.listReport(
+        query.employee_id || undefined,
+        dateRange(query),
+      );
+      const data = await this.userClient.enrichRows(rows, context);
       return { success: true, count: data.length, data };
     } catch {
       this.fail('Lỗi hệ thống');
@@ -240,20 +177,17 @@ export class AttendanceService {
     );
   }
 
-  private hasUsedToken(record: any, tokenId: unknown): boolean {
+  private hasUsedToken(
+    record: Pick<
+      AttendanceRecordRow,
+      'check_in_token_id' | 'check_out_token_id'
+    > | null,
+    tokenId: unknown,
+  ): boolean {
     if (!record) return false;
     const expected = String(tokenId);
     return [record.check_in_token_id, record.check_out_token_id].some(
       (usedTokenId) => usedTokenId && String(usedTokenId) === expected,
-    );
-  }
-
-  private isDuplicateKeyError(error: unknown): boolean {
-    return (
-      typeof error === 'object' &&
-      error !== null &&
-      'code' in error &&
-      (error as { code?: unknown }).code === 11000
     );
   }
 

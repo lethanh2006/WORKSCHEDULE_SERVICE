@@ -1,5 +1,5 @@
-/* Isolated HTTP integration: real Gateway + work schedule service + Mongo replica set.
- * Auth introspection/directory use local fixtures; no requests reach existing user data.
+/* Kiểm thử tích hợp HTTP tách biệt: Gateway thật + workschedule thật + PostgreSQL thật.
+ * Introspect của Auth và danh bạ User dùng dữ liệu giả cục bộ; không request nào chạm dữ liệu người dùng thật.
  */
 const assert = require('node:assert/strict');
 const { createHmac, randomBytes } = require('node:crypto');
@@ -9,7 +9,8 @@ const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { MongoClient, ObjectId } = require('mongoose').mongo;
+const { Client } = require('pg');
+const objectId = () => randomBytes(12).toString('hex');
 const { setTimeout: pause } = require('node:timers/promises');
 const root = path.resolve(__dirname, '..');
 const gatewayRoot = path.resolve(root, '../gateway');
@@ -17,7 +18,7 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'nrapp-monthly-e2e-'));
 const children = [];
 const secret = randomBytes(32).toString('hex');
 const tokenExpiry = Math.floor(Date.now() / 1000) + 3600;
-let mongo, fixture, container;
+let pg, fixture, container;
 
 async function freePort() {
   const server = net.createServer();
@@ -56,23 +57,25 @@ function token(user) {
 async function main() {
   const backendBuild = snapshotBuild(root, 'workschedule-build');
   const gatewayBuild = snapshotBuild(gatewayRoot, 'gateway-build');
-  const [mongoPort, backendPort, gatewayPort, fixturePort] = await Promise.all(Array.from({length:4}, freePort));
-  const uri = `mongodb://127.0.0.1:${mongoPort}/nrapp?directConnection=true`;
-  if (process.env.MONGOD_BINARY) {
-    const dbPath = path.join(temp, 'db'); fs.mkdirSync(dbPath);
-    start(process.env.MONGOD_BINARY, ['--dbpath', dbPath, '--replSet', 'nrappTest', '--port', String(mongoPort), '--bind_ip', '127.0.0.1', '--quiet'], root, process.env, 'mongo');
+  const [pgPort, backendPort, gatewayPort, fixturePort] = await Promise.all(Array.from({length:4}, freePort));
+  const dbConfig = { host:'127.0.0.1', port:pgPort, user:'postgres', password:'e2e-password', database:'postgres' };
+  if (process.env.PG_BIN_DIR) {
+    // Cụm PostgreSQL tạm bằng binary có sẵn (thư mục chứa initdb và postgres), không cần Docker.
+    const dataDir = path.join(temp, 'pgdata'); fs.mkdirSync(dataDir);
+    execFileSync(path.join(process.env.PG_BIN_DIR, 'initdb'), ['-D', dataDir, '-U', 'postgres', '--auth=trust', '-E', 'UTF8'], {stdio:'pipe'});
+    start(path.join(process.env.PG_BIN_DIR, 'postgres'), ['-D', dataDir, '-p', String(pgPort), '-k', temp, '-c', 'listen_addresses=127.0.0.1', '-c', 'fsync=off'], root, process.env, 'postgres');
   } else {
     container = `nrapp-monthly-e2e-${process.pid}`;
-    execFileSync('docker', ['run', '--rm', '-d', '--name', container, '-p', `127.0.0.1:${mongoPort}:${mongoPort}`, 'mongo:7.0', '--replSet', 'nrappTest', '--port', String(mongoPort), '--bind_ip_all'], {stdio:'pipe'});
+    execFileSync('docker', ['run', '--rm', '-d', '--name', container, '-e', `POSTGRES_PASSWORD=${dbConfig.password}`, '-p', `127.0.0.1:${pgPort}:5432`, 'postgres:17-alpine'], {stdio:'pipe'});
   }
-  mongo = new MongoClient(uri, { serverSelectionTimeoutMS: 500 });
-  await waitFor(() => mongo.connect().then(() => true), 'MongoDB');
-  await mongo.db('admin').command({ replSetInitiate: { _id:'nrappTest', members:[{_id:0,host:`127.0.0.1:${mongoPort}`}] } });
-  await waitFor(async () => (await mongo.db('admin').command({ hello:1 })).isWritablePrimary, 'Replica primary');
-  const db = mongo.db('nrapp');
-  // Exercise the index migration with a real legacy index before service startup.
-  await db.collection('schedulerequests').createIndex({employee_id:1, week_start:1}, {unique:true});
-  const users = Array.from({length:6}, (_, index) => ({ _id: new ObjectId().toHexString(), username:`Kiểm tra ${index}`, email:`test-${index}@example.test`, role:index===0?'admin':'user' }));
+  await waitFor(async () => { const probe = new Client(dbConfig); await probe.connect(); await probe.end(); return true; }, 'PostgreSQL');
+  pg = new Client(dbConfig);
+  await pg.connect();
+  await pg.query('CREATE DATABASE workschedule_e2e');
+  await pg.end();
+  pg = new Client({ ...dbConfig, database:'workschedule_e2e' });
+  await pg.connect();
+  const users = Array.from({length:6}, (_, index) => ({ _id: objectId(), username:`Kiểm tra ${index}`, email:`test-${index}@example.test`, role:index===0?'admin':'user' }));
   const tokens = new Map(users.map(user => [token(user), user]));
   fixture = http.createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json');
@@ -86,7 +89,7 @@ async function main() {
   });
   await new Promise(resolve => fixture.listen(fixturePort,'127.0.0.1',resolve));
   const env = {...process.env, NODE_ENV:'test', LOG_FORMAT:'json', JWT_SECRET:secret, USER_INTERNAL_SECRET:secret, WORKSCHEDULE_INTERNAL_SECRET:secret,
-    MONGO_URL:uri, MONGO_DB_NAME:'nrapp', AUTH_SERVICE_URL:`http://127.0.0.1:${fixturePort}`, USER_SERVICE_URL:`http://127.0.0.1:${fixturePort}`, WORKSCHEDULE_SERVICE_URL:`http://127.0.0.1:${backendPort}`};
+    WORKSCHEDULE_DB_HOST:dbConfig.host, WORKSCHEDULE_DB_PORT:String(pgPort), WORKSCHEDULE_DB_USER:dbConfig.user, WORKSCHEDULE_DB_PASSWORD:dbConfig.password, WORKSCHEDULE_DB_NAME:'workschedule_e2e', AUTH_SERVICE_URL:`http://127.0.0.1:${fixturePort}`, USER_SERVICE_URL:`http://127.0.0.1:${fixturePort}`, WORKSCHEDULE_SERVICE_URL:`http://127.0.0.1:${backendPort}`};
   start(process.execPath,['dist/main.js'],backendBuild,{...env,PORT:String(backendPort)},'workschedule');
   await waitFor(async () => (await fetch(`http://127.0.0.1:${backendPort}/health/ready`)).ok, 'Work schedule ready');
   start(process.execPath,['dist/main.js'],gatewayBuild,{...env,PORT:String(gatewayPort)},'gateway');
@@ -120,10 +123,10 @@ async function main() {
   assert.equal(competing.filter(result=>result.status===200).length,1,'Only one resubmit may succeed');
   await call('POST',`/schedule/requests/${id}/approve`,users[0],{},200);
   const final=await call('GET',`/schedule/requests/${id}`,users[0],undefined,200);
-  const attendance=await db.collection('attendancerecords').find({employee_id:new ObjectId(users[1]._id),source:'schedule'}).toArray();
+  const attendance=(await pg.query("SELECT check_out_at FROM attendance_records WHERE employee_id=$1 AND source='schedule'",[users[1]._id])).rows;
   assert.equal(attendance.length,dates.length);
-  const expectedHour=final.data.entries[0].period==='morning'?5:10; // 12:00 / 17:30 Vietnam in UTC.
-  assert(attendance.every(record=>record.check_out_at.getUTCHours()===expectedHour),'Attendance matches accepted resubmission');
+  const expectedHour=final.data.entries[0].period==='morning'?5:10; // 12:00 / 17:30 giờ Việt Nam đổi sang UTC.
+  assert(attendance.every(row=>row.check_out_at.getUTCHours()===expectedHour),'Attendance matches accepted resubmission');
   const concurrentCreate=await Promise.all(Array.from({length:5},()=>call('POST','/schedule/requests',users[2],{month,entries:[entry()]})));
   assert.equal(concurrentCreate.filter(result=>result.status===201).length,1);
   const mixed=await call('POST','/schedule/requests',users[3],{month,entries:[entry(today,'remote','morning')]},201);
@@ -133,28 +136,28 @@ async function main() {
   ]);
   assert(approveEdit.every(result=>result.status===200),JSON.stringify(approveEdit));
   const current=await call('GET',`/schedule/requests/${mixed.data._id}`,users[0],undefined,200);
-  const record=await db.collection('attendancerecords').findOne({employee_id:new ObjectId(users[3]._id),source:'schedule'});
+  const record=(await pg.query("SELECT check_out_at FROM attendance_records WHERE employee_id=$1 AND source='schedule'",[users[3]._id])).rows[0];
   assert.equal(current.data.status,'approved');
   assert.equal(record.check_out_at.getUTCHours(),current.data.entries[0].period==='morning'?5:10);
   const yesterday=new Date(new Date(`${today}T00:00:00Z`).getTime()-86400_000).toISOString().slice(0,10);
   await call('POST','/schedule/requests',users[4],{month,entries:[entry(yesterday)]},400);
-  const legacyId=new ObjectId();
-  await db.collection('schedulerequests').insertOne({_id:legacyId,employee_id:new ObjectId(users[4]._id),week_start:new Date(`${today}T00:00:00Z`),status:'approved'});
-  await db.collection('scheduleentries').insertOne({request_id:legacyId,date:new Date(`${today}T00:00:00Z`),type:'office',period:'full_day'});
+  // Đơn tuần cũ (chưa có month) vẫn chiếm ngày và chặn đăng ký tháng trùng ngày.
+  const legacyId=objectId();
+  await pg.query("INSERT INTO schedule_requests (id, employee_id, week_start, status) VALUES ($1,$2,$3,'approved')",[legacyId,users[4]._id,new Date(`${today}T00:00:00Z`)]);
+  await pg.query("INSERT INTO schedule_entries (id, request_id, date, type, period) VALUES ($1,$2,$3,'office','full_day')",[objectId(),legacyId,new Date(`${today}T00:00:00Z`)]);
   await call('POST','/schedule/requests',users[4],{month,entries:[entry()]},400);
   const overview=await call('GET',`/schedule/monthly-overview?month=${month}`,users[1],undefined,200);
   assert.equal(overview.data.entries.length,dates.length);
   assert.equal(overview.data.stats.approved_sessions,dates.length);
-  const indexes=await db.collection('schedulerequests').indexes();
-  assert(indexes.some(index=>index.name==='employee_id_1_month_1'));
-  assert(!indexes.some(index=>index.name==='employee_id_1_week_start_1'));
+  const indexes=(await pg.query("SELECT indexname FROM pg_indexes WHERE tablename='schedule_requests'")).rows.map(row=>row.indexname);
+  assert(indexes.includes('schedule_requests_employee_month'));
   await call('PATCH','/policy',users[0],{locked:true},200);
   await call('POST','/schedule/requests',users[5],{month,entries:[entry()]},400);
   await call('POST','/schedule/requests',users[0],{month,entries:[entry()]},400);
-  console.log('PASS: Gateway + Mongo thật; mở tháng, phân quyền, lịch sai tháng/quá khứ, đăng ký trùng, gửi lại đồng thời, duyệt/sửa đồng thời, chấm công, tổng hợp tháng, lịch cũ và khóa đợt.');
+  console.log('PASS: Gateway + PostgreSQL thật; mở tháng, phân quyền, lịch sai tháng/quá khứ, đăng ký trùng, gửi lại đồng thời, duyệt/sửa đồng thời, chấm công, tổng hợp tháng, lịch cũ và khóa đợt.');
 }
 main().catch(error=>{console.error(error);console.error(`Nhật ký: ${temp}`);process.exitCode=1;}).finally(async()=>{
-  await mongo?.close();
+  await pg?.end().catch(()=>{});
   fixture?.close();
   for(const child of children.reverse()) child.kill('SIGTERM');
   await pause(500);

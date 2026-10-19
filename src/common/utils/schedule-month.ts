@@ -1,6 +1,6 @@
 const VIETNAM_OFFSET_MS = 7 * 60 * 60 * 1000;
 
-/** Calendar keys use Vietnam time; stored schedule dates remain UTC midnight. */
+/** Khoá ngày theo giờ Việt Nam; ngày lịch lưu trong DB vẫn là 00:00 UTC. */
 export function vietnamDateKey(value: Date = new Date()): string {
   return new Date(value.getTime() + VIETNAM_OFFSET_MS)
     .toISOString()

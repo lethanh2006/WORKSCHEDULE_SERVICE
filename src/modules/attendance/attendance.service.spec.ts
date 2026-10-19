@@ -1,4 +1,9 @@
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
+import type { AttendanceRecordRepository } from '../../repositories/attendance-record.repository';
+import type { QrTokenRepository } from '../../repositories/qr-token.repository';
+import type { ScheduleEntryRepository } from '../../repositories/schedule-entry.repository';
+import type { ScheduleRequestRepository } from '../../repositories/schedule-request.repository';
+import type { UserClientService } from '../user-client/user-client.service';
 import { AttendanceService } from './attendance.service';
 
 describe('AttendanceService - QR dùng chung theo từng nhân viên', () => {
@@ -17,7 +22,7 @@ describe('AttendanceService - QR dùng chung theo từng nhân viên', () => {
   }) {
     const candidate = { _id: tokenId, token: 'valid-token' };
     const tokens = {
-      findOne: jest.fn().mockResolvedValue(candidate),
+      findValid: jest.fn().mockResolvedValue(candidate),
     };
     const createdRecord = {
       _id: 'attendance-id',
@@ -26,28 +31,29 @@ describe('AttendanceService - QR dùng chung theo từng nhân viên', () => {
     const writeResult =
       options?.write === undefined ? createdRecord : options.write;
     const attendance = {
-      findOne: jest.fn().mockResolvedValue(options?.record ?? null),
-      findOneAndUpdate: options?.writeError
+      findQrRecord: jest.fn().mockResolvedValue(options?.record ?? null),
+      checkIn: options?.writeError
         ? jest
             .fn()
             .mockRejectedValueOnce(options.writeError)
             .mockResolvedValueOnce(writeResult)
         : jest.fn().mockResolvedValue(writeResult),
+      checkOut: jest.fn().mockResolvedValue({ _id: 'attendance-id' }),
     };
     const entries = {
-      findOne: jest
+      findOfficeEntry: jest
         .fn()
         .mockResolvedValue(options?.office === undefined ? {} : options.office),
     };
     const requests = {
-      find: jest.fn().mockResolvedValue([{ _id: requestId }]),
+      approvedIdsOf: jest.fn().mockResolvedValue([requestId]),
     };
     const service = new AttendanceService(
-      tokens as any,
-      attendance as any,
-      entries as any,
-      requests as any,
-      {} as any,
+      tokens as unknown as QrTokenRepository,
+      attendance as unknown as AttendanceRecordRepository,
+      entries as unknown as ScheduleEntryRepository,
+      requests as unknown as ScheduleRequestRepository,
+      {} as UserClientService,
     );
 
     return {
@@ -67,72 +73,56 @@ describe('AttendanceService - QR dùng chung theo từng nhân viên', () => {
     await expect(
       service.scan({ token: 'valid-token' }, user),
     ).rejects.toMatchObject({ status: 400 });
-    expect(tokens.findOne).toHaveBeenCalledTimes(1);
-    expect(attendance.findOne).not.toHaveBeenCalled();
+    expect(tokens.findValid).toHaveBeenCalledTimes(1);
+    expect(attendance.findQrRecord).not.toHaveBeenCalled();
   });
 
   it('không ghi thêm khi nhân viên đã check-out', async () => {
-    const { service, tokens } = createService({
+    const { service, tokens, attendance } = createService({
       record: { check_out_at: new Date() },
     });
 
     await expect(
       service.scan({ token: 'valid-token' }, user),
     ).rejects.toMatchObject({ status: 400 });
-    expect(tokens.findOne).toHaveBeenCalledTimes(1);
+    expect(tokens.findValid).toHaveBeenCalledTimes(1);
+    expect(attendance.checkIn).not.toHaveBeenCalled();
+    expect(attendance.checkOut).not.toHaveBeenCalled();
   });
 
-  it('ghi check-in nguyên tử mà không đánh dấu token dùng toàn cục', async () => {
-    const { service, tokens, attendance, entries, candidate, createdRecord } =
+  it('tra lịch văn phòng theo các đơn đã duyệt của chính nhân viên rồi mới check-in', async () => {
+    const { service, tokens, attendance, entries, requests, candidate } =
       createService();
 
     await expect(service.scan({ token: 'valid-token' }, user)).resolves.toEqual(
       {
         success: true,
         message: 'Check-in thành công',
-        data: createdRecord,
+        data: { _id: 'attendance-id', check_in_token_id: tokenId },
       },
     );
 
-    expect(tokens.findOne).toHaveBeenCalledWith({
-      token: 'valid-token',
-      date: expect.any(Date),
-      expires_at: { $gt: expect.any(Date) },
-    });
-    expect(attendance.findOneAndUpdate).toHaveBeenCalledWith(
-      {
-        employee_id: user._id,
-        date: expect.any(Date),
-        source: 'qr',
-        check_in_at: { $exists: false },
-        check_in_token_id: { $ne: candidate._id },
-        check_out_at: { $exists: false },
-        check_out_token_id: { $ne: candidate._id },
-      },
-      {
-        $set: {
-          schedule_type: 'office',
-          check_in_at: expect.any(Date),
-          check_in_token_id: candidate._id,
-        },
-        $setOnInsert: {
-          employee_id: user._id,
-          date: expect.any(Date),
-          source: 'qr',
-        },
-      },
-      {
-        new: true,
-        upsert: true,
-        runValidators: true,
-        setDefaultsOnInsert: true,
-      },
+    expect(tokens.findValid).toHaveBeenCalledWith(
+      'valid-token',
+      expect.any(Date),
+      expect.any(Date),
     );
-    expect(entries.findOne.mock.invocationCallOrder[0]).toBeLessThan(
-      attendance.findOneAndUpdate.mock.invocationCallOrder[0],
+    expect(requests.approvedIdsOf).toHaveBeenCalledWith(user._id);
+    expect(entries.findOfficeEntry).toHaveBeenCalledWith(
+      [requestId],
+      expect.any(Date),
     );
-    expect(attendance.findOne.mock.invocationCallOrder[0]).toBeLessThan(
-      attendance.findOneAndUpdate.mock.invocationCallOrder[0],
+    expect(attendance.checkIn).toHaveBeenCalledWith(
+      user._id,
+      expect.any(Date),
+      candidate._id,
+      expect.any(Date),
+    );
+    expect(entries.findOfficeEntry.mock.invocationCallOrder[0]).toBeLessThan(
+      attendance.checkIn.mock.invocationCallOrder[0],
+    );
+    expect(attendance.findQrRecord.mock.invocationCallOrder[0]).toBeLessThan(
+      attendance.checkIn.mock.invocationCallOrder[0],
     );
   });
 
@@ -150,12 +140,32 @@ describe('AttendanceService - QR dùng chung theo từng nhân viên', () => {
       service.scan({ token: 'valid-token' }, anotherUser),
     ).resolves.toEqual(expect.objectContaining({ success: true }));
 
-    expect(tokens.findOne).toHaveBeenCalledTimes(2);
-    expect(attendance.findOneAndUpdate).toHaveBeenNthCalledWith(
+    expect(tokens.findValid).toHaveBeenCalledTimes(2);
+    expect(attendance.checkIn).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ employee_id: anotherUser._id }),
-      expect.any(Object),
-      expect.any(Object),
+      anotherUser._id,
+      expect.any(Date),
+      tokenId,
+      expect.any(Date),
+    );
+  });
+
+  it('check-out khi đã check-in bằng mã khác', async () => {
+    const { service, attendance } = createService({
+      record: {
+        _id: 'attendance-id',
+        check_in_at: new Date(),
+        check_in_token_id: '507f1f77bcf86cd799439fff',
+      },
+    });
+
+    await expect(service.scan({ token: 'valid-token' }, user)).resolves.toEqual(
+      expect.objectContaining({ message: 'Check-out thành công' }),
+    );
+    expect(attendance.checkOut).toHaveBeenCalledWith(
+      'attendance-id',
+      tokenId,
+      expect.any(Date),
     );
   });
 
@@ -171,12 +181,12 @@ describe('AttendanceService - QR dùng chung theo từng nhân viên', () => {
     await expect(
       service.scan({ token: 'valid-token' }, user),
     ).rejects.toMatchObject({ status: 400 });
-    expect(attendance.findOneAndUpdate).not.toHaveBeenCalled();
+    expect(attendance.checkOut).not.toHaveBeenCalled();
   });
 
   it('lỗi ghi chấm công không làm mất token và có thể thử lại', async () => {
     const { service, tokens, attendance } = createService({
-      writeError: new Error('mongo error'),
+      writeError: new Error('db error'),
     });
 
     await expect(
@@ -186,21 +196,17 @@ describe('AttendanceService - QR dùng chung theo từng nhân viên', () => {
       expect.objectContaining({ success: true }),
     );
 
-    expect(tokens.findOne).toHaveBeenCalledTimes(2);
-    expect(attendance.findOneAndUpdate).toHaveBeenCalledTimes(2);
+    expect(tokens.findValid).toHaveBeenCalledTimes(2);
+    expect(attendance.checkIn).toHaveBeenCalledTimes(2);
   });
 
   it('trả lỗi nghiệp vụ khi hai request check-in cạnh tranh', async () => {
-    const duplicateKeyError = Object.assign(new Error('duplicate key'), {
-      code: 11000,
-    });
-    const { service, attendance } = createService({
-      writeError: duplicateKeyError,
-    });
+    // Repository trả null khi bản ghi QR của ngày đã được request khác tạo trước.
+    const { service, attendance } = createService({ write: null });
 
     await expect(
       service.scan({ token: 'valid-token' }, user),
     ).rejects.toMatchObject({ status: 400 });
-    expect(attendance.findOneAndUpdate).toHaveBeenCalledTimes(1);
+    expect(attendance.checkIn).toHaveBeenCalledTimes(1);
   });
 });

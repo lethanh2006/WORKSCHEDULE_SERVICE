@@ -8,14 +8,12 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
-  MaxLength,
   Matches,
+  MaxLength,
   ValidateNested,
 } from 'class-validator';
-import type {
-  ScheduleEntryType,
-  WorkPeriod,
-} from '../../../schemas/schedule-entry.schema';
+
+import type { ScheduleEntryType, WorkPeriod } from '../../../repositories/rows';
 
 export class ScheduleEntryDto {
   @IsDateString()

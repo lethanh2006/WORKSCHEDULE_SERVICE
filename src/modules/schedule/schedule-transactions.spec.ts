@@ -1,3 +1,10 @@
+import type { AttendanceRecordRepository } from '../../repositories/attendance-record.repository';
+import type { ScheduleEntryRepository } from '../../repositories/schedule-entry.repository';
+import type { ScheduleRequestRepository } from '../../repositories/schedule-request.repository';
+import type { PolicyService } from '../policy/policy.service';
+import type { UserClientService } from '../user-client/user-client.service';
+import { ScheduleEntryStore } from './schedule-entry-store';
+import { ScheduleReviewService } from './schedule-review.service';
 import { ScheduleService } from './schedule.service';
 
 describe('Lưu lịch và chấm công trong cùng transaction', () => {
@@ -25,6 +32,8 @@ describe('Lưu lịch và chấm công trong cùng transaction', () => {
   });
   afterEach(() => jest.useRealTimers());
 
+  // Kho trong bộ nhớ có ngữ nghĩa transaction: mọi ghi nằm trên bản chụp và chỉ được
+  // giữ lại khi transaction hoàn tất; ghi ngoài transaction là lỗi.
   function harness(status: string, failAt: 'transition' | 'attendance') {
     let committed = {
       request: {
@@ -36,90 +45,85 @@ describe('Lưu lịch và chấm công trong cùng transaction', () => {
       entries: [structuredClone(original)],
     };
     let snapshot: typeof committed | null = null;
-    const session = {
-      withTransaction: jest.fn(async (action: () => Promise<unknown>) => {
+    const session = { id: 'session' };
+    const state = (used: unknown) => {
+      expect(used).toBe(session);
+      if (!snapshot) throw new Error('Ghi dữ liệu ngoài transaction');
+      return snapshot;
+    };
+    const transactions = {
+      begin: jest.fn(),
+      rollback: jest.fn(),
+    };
+    const requests = {
+      inTransaction: jest.fn(async (work: (s: unknown) => Promise<unknown>) => {
+        transactions.begin();
         snapshot = structuredClone(committed);
         try {
-          const result = await action();
+          const result = await work(session);
           committed = snapshot;
           return result;
+        } catch (error) {
+          transactions.rollback();
+          throw error;
         } finally {
           snapshot = null;
         }
       }),
-      endSession: jest.fn().mockResolvedValue(undefined),
-    };
-    const state = (options: { session: unknown }) => {
-      expect(options.session).toBe(session);
-      if (!snapshot) throw new Error('Ghi dữ liệu ngoài transaction');
-      return snapshot;
-    };
-    const requests = {
-      db: { startSession: jest.fn().mockResolvedValue(session) },
-      findById: jest.fn(
-        (_id: string, _fields: null, options: { session: unknown }) =>
-          structuredClone(state(options).request),
+      findById: jest.fn((_id: string, used: unknown) =>
+        structuredClone(state(used).request),
       ),
-      findOne: jest.fn(
-        (_filter: object, _fields: null, options: { session: unknown }) =>
-          structuredClone(state(options).request),
+      findOwned: jest.fn((_id: string, _employee: string, used: unknown) =>
+        structuredClone(state(used).request),
       ),
-      find: jest.fn(
-        (_filter: object, _fields: null, options: { session: unknown }) => {
-          state(options);
-          return { select: jest.fn().mockResolvedValue([]) };
-        },
-      ),
-      updateOne: jest.fn(
-        (_filter: object, _update: object, options: { session: unknown }) => {
-          state(options);
-          return { modifiedCount: 1 };
-        },
-      ),
-      findOneAndUpdate: jest.fn(
-        (
-          _filter: object,
-          update: { $set?: { status: string } },
-          options: { session: unknown },
-        ) => {
-          const data = state(options);
+      activeLegacyIds: jest.fn((_employee: string, used: unknown) => {
+        state(used);
+        return [];
+      }),
+      touch: jest.fn((_id: string, used: unknown) => {
+        state(used);
+      }),
+      resubmit: jest.fn((_id: string, _employee: string, used: unknown) => {
+        const data = state(used);
+        if (failAt === 'transition') return null;
+        data.request.status = 'pending';
+        return structuredClone(data.request);
+      }),
+      approve: jest.fn(
+        (_id: string, _status: string, _reviewer: string, used: unknown) => {
+          const data = state(used);
           if (failAt === 'transition') return null;
-          if (update.$set) data.request.status = update.$set.status;
+          data.request.status = 'approved';
           return structuredClone(data.request);
         },
       ),
     };
     const entries = {
-      find: jest.fn(
-        (
-          filter: { type?: string },
-          _fields: null,
-          options: { session: unknown },
-        ) =>
-          structuredClone(
-            state(options).entries.filter(
-              (entry) => !filter.type || entry.type === filter.type,
-            ),
-          ),
+      findByRequest: jest.fn((_id: string, used: unknown) =>
+        structuredClone(state(used).entries),
       ),
-      bulkWrite: jest.fn((_writes: unknown, options: { session: unknown }) => {
-        state(options).entries = [
+      findRemote: jest.fn((_id: string, used: unknown) =>
+        structuredClone(
+          state(used).entries.filter((entry) => entry.type === 'remote'),
+        ),
+      ),
+      replace: jest.fn((_id: string, _entries: unknown, used: unknown) => {
+        state(used).entries = [
           { ...original, type: 'remote', period: 'morning' },
         ];
       }),
-      deleteMany: jest.fn((_filter: object, options: { session: unknown }) => {
-        state(options);
-      }),
     };
     const attendance = {
-      bulkWrite: jest.fn((_writes: unknown, options: { session: unknown }) => {
-        state(options);
+      creditRemoteDays: jest.fn((_request: unknown, _days: unknown, used) => {
+        state(used);
         throw new Error('Mất kết nối khi lưu chấm công');
       }),
-      deleteMany: jest.fn((_filter: object, options: { session: unknown }) => {
-        state(options);
-        throw new Error('Mất kết nối khi lưu chấm công');
-      }),
+      dropScheduleRecords: jest.fn(
+        (_request: unknown, _range: unknown, _keep: unknown, used) => {
+          state(used);
+          throw new Error('Mất kết nối khi lưu chấm công');
+        },
+      ),
     };
     const policies = {
       getActivePolicy: jest.fn().mockResolvedValue({
@@ -128,50 +132,69 @@ describe('Lưu lịch và chấm công trong cùng transaction', () => {
         registration_end: new Date('2026-10-31T23:59:59+07:00'),
       }),
     };
+    const requestRepo = requests as unknown as ScheduleRequestRepository;
+    const entryRepo = entries as unknown as ScheduleEntryRepository;
+    const entryStore = new ScheduleEntryStore(requestRepo, entryRepo);
     const service = new ScheduleService(
-      requests as any,
-      entries as any,
-      attendance as any,
-      {} as any,
-      policies as any,
+      requestRepo,
+      entryRepo,
+      entryStore,
+      policies as unknown as PolicyService,
     );
-    return { service, session, entries, requests, committed: () => committed };
+    const review = new ScheduleReviewService(
+      requestRepo,
+      entryRepo,
+      attendance as unknown as AttendanceRecordRepository,
+      entryStore,
+      {} as UserClientService,
+    );
+    return {
+      service,
+      review,
+      transactions,
+      entries,
+      requests,
+      committed: () => committed,
+    };
   }
 
   it('gửi lại không ghi đè ngày khi điều kiện chuyển rejected sang pending thất bại', async () => {
-    const { service, session, entries, committed } = harness(
+    const { service, transactions, entries, committed } = harness(
       'rejected',
       'transition',
     );
     await expect(
       service.resubmit(requestId, replacement, employee),
     ).rejects.toMatchObject({ status: 400 });
-    expect(entries.bulkWrite).toHaveBeenCalledTimes(1);
+    expect(entries.replace).toHaveBeenCalledTimes(1);
     expect(committed().entries).toEqual([original]);
     expect(committed().request.status).toBe('rejected');
-    expect(session.endSession).toHaveBeenCalledTimes(1);
+    expect(transactions.rollback).toHaveBeenCalledTimes(1);
   });
 
   it('duyệt lỗi chấm công không để lại trạng thái approved', async () => {
-    const { service, session, requests, committed } = harness(
+    const { review, transactions, requests, committed } = harness(
       'pending',
       'attendance',
     );
-    await expect(service.approve(requestId, admin)).rejects.toMatchObject({
+    await expect(review.approve(requestId, admin)).rejects.toMatchObject({
       status: 500,
     });
-    expect(requests.findOneAndUpdate).toHaveBeenCalledTimes(1);
+    expect(requests.approve).toHaveBeenCalledTimes(1);
     expect(committed().request.status).toBe('pending');
-    expect(session.endSession).toHaveBeenCalledTimes(1);
+    expect(transactions.rollback).toHaveBeenCalledTimes(1);
   });
 
   it('sửa lịch đã duyệt lỗi chấm công giữ nguyên các ngày đã lưu', async () => {
-    const { service, session, committed } = harness('approved', 'attendance');
-    await expect(service.update(requestId, replacement)).rejects.toMatchObject({
+    const { review, transactions, committed } = harness(
+      'approved',
+      'attendance',
+    );
+    await expect(review.update(requestId, replacement)).rejects.toMatchObject({
       status: 500,
     });
     expect(committed().entries).toEqual([original]);
     expect(committed().request.status).toBe('approved');
-    expect(session.endSession).toHaveBeenCalledTimes(1);
+    expect(transactions.rollback).toHaveBeenCalledTimes(1);
   });
 });

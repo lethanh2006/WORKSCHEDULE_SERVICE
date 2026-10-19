@@ -1,5 +1,6 @@
-import type { ConfigService } from '@nestjs/config';
 import { createHmac } from 'node:crypto';
+import type { ConfigService } from '@nestjs/config';
+
 import { UserClientService } from './user-client.service';
 
 describe('Workschedule UserClientService', () => {

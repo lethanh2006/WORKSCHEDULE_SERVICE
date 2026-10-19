@@ -1,15 +1,11 @@
 import { Module } from '@nestjs/common';
-import { MongooseModule } from '@nestjs/mongoose';
-import { WorkPolicy, WorkPolicySchema } from '../../schemas/work-policy.schema';
+
+import { RepositoriesModule } from '../../repositories/repositories.module';
 import { PolicyController } from './policy.controller';
 import { PolicyService } from './policy.service';
 
 @Module({
-  imports: [
-    MongooseModule.forFeature([
-      { name: WorkPolicy.name, schema: WorkPolicySchema },
-    ]),
-  ],
+  imports: [RepositoriesModule],
   controllers: [PolicyController],
   providers: [PolicyService],
   exports: [PolicyService],

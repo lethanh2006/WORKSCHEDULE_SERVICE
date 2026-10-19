@@ -1,9 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
-import { PolicyService } from './policy.service';
+
 import {
   endOfVietnamMonth,
   policyScheduleMonth,
-} from '../../utils/schedule-month';
+} from '../../common/utils/schedule-month';
+import type { WorkPolicyRepository } from '../../repositories/work-policy.repository';
+import { PolicyService } from './policy.service';
 
 const admin = { _id: '507f1f77bcf86cd799439011', role: 'admin' };
 const current = {
@@ -14,15 +16,18 @@ const current = {
   registration_end: new Date('2026-10-31T23:59:59+07:00'),
 };
 function setup() {
-  const model = {
-    findOne: jest.fn().mockResolvedValue(current),
-    findOneAndUpdate: jest
+  const policies = {
+    findSingleton: jest.fn().mockResolvedValue(current),
+    update: jest
       .fn()
-      .mockImplementation((_query, update) =>
-        Promise.resolve({ ...current, ...update.$set }),
+      .mockImplementation((_id, changes) =>
+        Promise.resolve({ ...current, ...changes }),
       ),
   };
-  return { service: new PolicyService(model as any), model };
+  return {
+    service: new PolicyService(policies as unknown as WorkPolicyRepository),
+    policies,
+  };
 }
 
 describe('Đợt đăng ký chỉ trong một tháng', () => {
@@ -33,7 +38,7 @@ describe('Đợt đăng ký chỉ trong một tháng', () => {
   afterEach(() => jest.useRealTimers());
 
   it('từ chối khoảng 29/10–02/11 trước khi ghi dữ liệu', async () => {
-    const { service, model } = setup();
+    const { service, policies } = setup();
     await expect(
       service.updatePolicy(
         {
@@ -44,11 +49,11 @@ describe('Đợt đăng ký chỉ trong một tháng', () => {
         admin,
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
-    expect(model.findOneAndUpdate).not.toHaveBeenCalled();
+    expect(policies.update).not.toHaveBeenCalled();
   });
 
   it('cho mở từ hôm nay đến cuối tháng và suy ra schedule_month', async () => {
-    const { service, model } = setup();
+    const { service, policies } = setup();
     await expect(
       service.updatePolicy(
         {
@@ -61,28 +66,28 @@ describe('Đợt đăng ký chỉ trong một tháng', () => {
     ).resolves.toMatchObject({
       data: { schedule_month: '2026-10', locked: false },
     });
-    expect(model.findOneAndUpdate).toHaveBeenCalledTimes(1);
+    expect(policies.update).toHaveBeenCalledTimes(1);
   });
 
   it('không cho admin chọn ngày mở đã qua', async () => {
-    const { service, model } = setup();
+    const { service, policies } = setup();
     await expect(
       service.updatePolicy(
         { registration_start: '2026-10-28T23:59:59+07:00', locked: false },
         admin,
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
-    expect(model.findOneAndUpdate).not.toHaveBeenCalled();
+    expect(policies.update).not.toHaveBeenCalled();
   });
 
   it('khóa policy cũ vắt tháng khi trả về FE và vẫn cho dừng đợt đó', async () => {
-    const { service, model } = setup();
+    const { service, policies } = setup();
     const legacy = {
       ...current,
       registration_end: new Date('2026-11-02T00:00:00+07:00'),
       locked: false,
     };
-    model.findOne.mockResolvedValue(legacy);
+    policies.findSingleton.mockResolvedValue(legacy);
     await expect(service.getPolicy()).resolves.toMatchObject({
       data: { schedule_month: null, locked: true },
     });

@@ -1,6 +1,7 @@
+import { createHmac } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createHmac } from 'node:crypto';
+
 import type { ForwardedRequestContext } from '../../common/utils/request.util';
 
 const DIRECTORY_PATH = '/api/user/user/all';
@@ -9,6 +10,26 @@ const FORBIDDEN_INTERNAL_SECRETS = new Set([
   'your-super-secret-key-chatapp',
   'your_jwt_secret_here',
 ]);
+
+type DirectoryUser = Record<string, unknown>;
+
+export type EnrichedRow = Record<string, unknown> & {
+  employee: DirectoryUser | null;
+};
+
+function plainRow(row: object): Record<string, unknown> {
+  return 'toObject' in row && typeof row.toObject === 'function'
+    ? (row as { toObject(): Record<string, unknown> }).toObject()
+    : (row as Record<string, unknown>);
+}
+
+/** Endpoint danh bạ trả `{ users }`, `{ data }` hoặc một mảng trần. */
+function directoryUsers(payload: unknown): DirectoryUser[] {
+  const body = payload as { users?: unknown; data?: unknown } | null;
+  if (Array.isArray(body?.users)) return body.users as DirectoryUser[];
+  if (Array.isArray(body?.data)) return body.data as DirectoryUser[];
+  return Array.isArray(payload) ? (payload as DirectoryUser[]) : [];
+}
 
 @Injectable()
 export class UserClientService {
@@ -26,14 +47,14 @@ export class UserClientService {
   }
 
   async enrichRows(
-    rows: any[],
+    rows: object[],
     context: ForwardedRequestContext,
-  ): Promise<any[]> {
-    if (rows.length === 0) return rows;
-    const normalized = rows.map((row) => {
-      const value = typeof row?.toObject === 'function' ? row.toObject() : row;
-      return { ...value, employee: null };
-    });
+  ): Promise<EnrichedRow[]> {
+    if (rows.length === 0) return [];
+    const normalized: EnrichedRow[] = rows.map((row) => ({
+      ...plainRow(row),
+      employee: null,
+    }));
     if (!context.userPayload) return normalized;
 
     try {
@@ -44,16 +65,9 @@ export class UserClientService {
         ),
       });
       if (!response.ok) return normalized;
-      const payload = (await response.json()) as any;
-      const users = Array.isArray(payload?.users)
-        ? payload.users
-        : Array.isArray(payload?.data)
-          ? payload.data
-          : Array.isArray(payload)
-            ? payload
-            : [];
+      const users = directoryUsers(await response.json());
       const map = new Map(
-        users.map((user: any) => [String(user._id ?? user.id), user]),
+        users.map((user) => [String(user._id ?? user.id), user]),
       );
       return normalized.map((row) => ({
         ...row,
@@ -68,7 +82,10 @@ export class UserClientService {
     }
   }
 
-  async enrichOne(row: any, context: ForwardedRequestContext): Promise<any> {
+  async enrichOne(
+    row: object,
+    context: ForwardedRequestContext,
+  ): Promise<EnrichedRow | null> {
     const [enriched] = await this.enrichRows([row], context);
     return enriched ?? null;
   }

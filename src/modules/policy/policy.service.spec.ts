@@ -1,10 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
-import type { Model } from 'mongoose';
+
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import {
   WORK_POLICY_SINGLETON_KEY,
-  type WorkPolicyDocument,
-} from '../../schemas/work-policy.schema';
+  type WorkPolicyRow,
+} from '../../repositories/rows';
+import type { WorkPolicyRepository } from '../../repositories/work-policy.repository';
 import { PolicyService } from './policy.service';
 
 describe('PolicyService', () => {
@@ -13,58 +14,42 @@ describe('PolicyService', () => {
     role: 'admin',
   };
 
-  function modelWith(overrides: Record<string, jest.Mock> = {}) {
-    return {
-      findOne: jest.fn(),
-      findOneAndUpdate: jest.fn(),
+  function setup(overrides: Record<string, jest.Mock> = {}) {
+    const policies = {
+      findSingleton: jest.fn().mockResolvedValue(null),
+      createDefault: jest.fn(),
+      update: jest.fn(),
       ...overrides,
-    } as unknown as Model<WorkPolicyDocument>;
+    };
+    return {
+      service: new PolicyService(policies as unknown as WorkPolicyRepository),
+      policies,
+    };
   }
 
-  it('nhận một policy cũ làm singleton thay vì tạo policy mặc định mới', async () => {
-    const legacy = {
-      singleton_key: WORK_POLICY_SINGLETON_KEY,
-      registration_start: new Date('2026-08-01T00:00:00.000Z'),
-      registration_end: new Date('2026-09-01T00:00:00.000Z'),
-      locked: false,
-    } as unknown as WorkPolicyDocument;
-    const findOne = jest.fn().mockResolvedValue(null);
-    const findOneAndUpdate = jest.fn().mockResolvedValue(legacy);
-    const service = new PolicyService(modelWith({ findOne, findOneAndUpdate }));
+  it('dùng policy đã có thay vì tạo bản mặc định', async () => {
+    const existing = { locked: false } as WorkPolicyRow;
+    const { service, policies } = setup({
+      findSingleton: jest.fn().mockResolvedValue(existing),
+    });
 
-    const result = await service.getActivePolicy();
-
-    expect(result).toBe(legacy);
-    expect(findOneAndUpdate).toHaveBeenCalledWith(
-      { singleton_key: { $exists: false } },
-      { $set: { singleton_key: WORK_POLICY_SINGLETON_KEY } },
-      { new: true },
-    );
+    await expect(service.getActivePolicy()).resolves.toBe(existing);
+    expect(policies.createDefault).not.toHaveBeenCalled();
   });
 
-  it('tạo atomic policy singleton ở trạng thái khóa khi chưa có dữ liệu', async () => {
+  it('tạo policy singleton ở trạng thái khoá khi chưa có dữ liệu', async () => {
     const created = {
       singleton_key: WORK_POLICY_SINGLETON_KEY,
       locked: true,
-    } as WorkPolicyDocument;
-    const findOneAndUpdate = jest
-      .fn()
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(created);
-    const service = new PolicyService(
-      modelWith({
-        findOne: jest.fn().mockResolvedValue(null),
-        findOneAndUpdate,
-      }),
-    );
+    } as WorkPolicyRow;
+    const { service, policies } = setup({
+      createDefault: jest.fn().mockResolvedValue(created),
+    });
 
     await expect(service.getActivePolicy()).resolves.toBe(created);
-    expect(findOneAndUpdate).toHaveBeenCalledWith(
-      { singleton_key: WORK_POLICY_SINGLETON_KEY },
-      expect.objectContaining({
-        $setOnInsert: expect.objectContaining({ locked: true }),
-      }),
-      expect.objectContaining({ upsert: true, new: true }),
+    expect(policies.createDefault).toHaveBeenCalledWith(
+      expect.any(Date),
+      expect.any(Date),
     );
   });
 
@@ -75,14 +60,10 @@ describe('PolicyService', () => {
       registration_start: new Date('2026-08-01T00:00:00.000Z'),
       registration_end: new Date('2026-09-01T00:00:00.000Z'),
       locked: false,
-    } as unknown as WorkPolicyDocument;
-    const findOneAndUpdate = jest.fn();
-    const service = new PolicyService(
-      modelWith({
-        findOne: jest.fn().mockResolvedValue(current),
-        findOneAndUpdate,
-      }),
-    );
+    } as unknown as WorkPolicyRow;
+    const { service, policies } = setup({
+      findSingleton: jest.fn().mockResolvedValue(current),
+    });
 
     await expect(
       service.updatePolicy(
@@ -93,40 +74,31 @@ describe('PolicyService', () => {
         user,
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
-    expect(findOneAndUpdate).not.toHaveBeenCalled();
+    expect(policies.update).not.toHaveBeenCalled();
   });
 
-  it('ghi cả hai đầu cửa sổ trong cùng một atomic update', async () => {
+  it('ghi cả hai đầu cửa sổ trong cùng một lần cập nhật', async () => {
     const current = {
       _id: 'policy-id',
       singleton_key: WORK_POLICY_SINGLETON_KEY,
       registration_start: new Date('2026-08-01T00:00:00.000Z'),
       registration_end: new Date('2026-09-01T00:00:00.000Z'),
       locked: false,
-    } as unknown as WorkPolicyDocument;
-    const updated = { ...current, locked: true } as WorkPolicyDocument;
-    const findOneAndUpdate = jest.fn().mockResolvedValue(updated);
-    const service = new PolicyService(
-      modelWith({
-        findOne: jest.fn().mockResolvedValue(current),
-        findOneAndUpdate,
-      }),
-    );
+    } as unknown as WorkPolicyRow;
+    const updated = { ...current, locked: true } as WorkPolicyRow;
+    const { service, policies } = setup({
+      findSingleton: jest.fn().mockResolvedValue(current),
+      update: jest.fn().mockResolvedValue(updated),
+    });
 
     await expect(service.updatePolicy({ locked: true }, user)).resolves.toEqual(
       { success: true, data: { ...updated, schedule_month: null } },
     );
-    expect(findOneAndUpdate).toHaveBeenCalledWith(
-      { _id: current._id, singleton_key: WORK_POLICY_SINGLETON_KEY },
-      {
-        $set: expect.objectContaining({
-          registration_start: current.registration_start,
-          registration_end: current.registration_end,
-          locked: true,
-          updated_by: user._id,
-        }),
-      },
-      { new: true, runValidators: true },
-    );
+    expect(policies.update).toHaveBeenCalledWith(current._id, {
+      registration_start: current.registration_start,
+      registration_end: current.registration_end,
+      locked: true,
+      updated_by: user._id,
+    });
   });
 });

@@ -1,5 +1,6 @@
-import mongoose from 'mongoose';
-import type { WorkRequestType } from '../../../schemas/work-request.schema';
+import { inputText } from '../../common/utils/input-text';
+import type { WorkRequestType } from '../../repositories/rows';
+import { asObjectId } from '../../repositories/sql';
 
 const REQUEST_TYPES = new Set([
   'leave',
@@ -23,7 +24,7 @@ export type NormalizedWorkRequest = {
   location?: string;
   project?: string;
   estimated_cost?: number;
-  manager_id?: mongoose.Types.ObjectId;
+  manager_id?: string;
   attachment_urls: string[];
   is_school_leave: boolean;
 };
@@ -31,14 +32,14 @@ export type NormalizedWorkRequest = {
 export const normalizeWorkRequest = (
   body: Record<string, unknown>,
 ): { data?: NormalizedWorkRequest; message?: string } => {
-  const type = String(body.type || '');
+  const type = inputText(body.type);
   if (!REQUEST_TYPES.has(type)) return { message: 'Loại đơn không hợp lệ.' };
 
-  const startAt = new Date(String(body.start_at || ''));
+  const startAt = new Date(inputText(body.start_at));
   if (Number.isNaN(startAt.getTime()))
     return { message: 'Thời gian bắt đầu không hợp lệ.' };
 
-  const endAt = body.end_at ? new Date(String(body.end_at)) : undefined;
+  const endAt = body.end_at ? new Date(inputText(body.end_at)) : undefined;
   if (endAt && Number.isNaN(endAt.getTime()))
     return { message: 'Thời gian kết thúc không hợp lệ.' };
   if (endAt && endAt <= startAt)
@@ -48,7 +49,7 @@ export const normalizeWorkRequest = (
     return { message: 'Loại đơn này cần có thời gian kết thúc.' };
   }
 
-  const period = String(body.period || 'full_day');
+  const period = inputText(body.period, 'full_day');
   if (!PERIODS.has(period)) return { message: 'Buổi đăng ký không hợp lệ.' };
 
   const reason = optionalText(body.reason);
@@ -75,7 +76,8 @@ export const normalizeWorkRequest = (
   }
 
   const managerIdValue = optionalText(body.manager_id);
-  if (managerIdValue && !mongoose.isValidObjectId(managerIdValue)) {
+  const managerId = asObjectId(managerIdValue);
+  if (managerIdValue && !managerId) {
     return { message: 'Người quản lý không hợp lệ.' };
   }
 
@@ -97,9 +99,7 @@ export const normalizeWorkRequest = (
       ...(location ? { location } : {}),
       ...(project ? { project } : {}),
       ...(estimatedCost !== undefined ? { estimated_cost: estimatedCost } : {}),
-      ...(managerIdValue
-        ? { manager_id: new mongoose.Types.ObjectId(managerIdValue) }
-        : {}),
+      ...(managerId ? { manager_id: managerId } : {}),
       attachment_urls: attachmentUrls.map((url) => url.trim()),
       is_school_leave: body.is_school_leave === true,
     },

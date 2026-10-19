@@ -6,24 +6,22 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import type { Model } from 'mongoose';
-import { authenticatedUserId } from '../../common/utils/authenticated-user.util';
+
 import { type AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import type { ForwardedRequestContext } from '../../common/utils/request.util';
-import { WorkRequest } from '../../schemas/work-request.schema';
+import { WorkRequestRepository } from '../../repositories/work-request.repository';
 import { UserClientService } from '../user-client/user-client.service';
 import {
   CreateWorkRequestDto,
   RejectWorkRequestDto,
 } from './dto/work-request.dto';
-import { normalizeWorkRequest } from './utils/work-request-validator';
+import { normalizeWorkRequest } from './work-request-validator';
 
 @Injectable()
 export class WorkRequestService {
   constructor(
-    @InjectModel(WorkRequest.name) private readonly requests: Model<any>,
-    private readonly users: UserClientService,
+    private readonly requests: WorkRequestRepository,
+    private readonly userClient: UserClientService,
   ) {}
 
   async create(dto: CreateWorkRequestDto, user: AuthenticatedUser) {
@@ -37,23 +35,19 @@ export class WorkRequestService {
           message: normalized.message,
         });
       }
-      const employeeId = authenticatedUserId(user);
-      const duplicate = await this.requests.findOne({
-        employee_id: employeeId,
-        type: normalized.data.type,
-        start_at: normalized.data.start_at,
-        status: { $in: ['pending', 'approved'] },
-      });
+      const employeeId = user._id;
+      const duplicate = await this.requests.findActiveDuplicate(
+        employeeId,
+        normalized.data.type,
+        normalized.data.start_at,
+      );
       if (duplicate) {
         throw new ConflictException({
           success: false,
           message: 'Bạn đã có một đơn cùng loại vào thời gian này.',
         });
       }
-      const request = await this.requests.create({
-        employee_id: employeeId,
-        ...normalized.data,
-      });
+      const request = await this.requests.create(employeeId, normalized.data);
       return { success: true, data: request };
     } catch (error) {
       this.rethrowOrFail(error, 'Không thể tạo đơn.');
@@ -62,25 +56,21 @@ export class WorkRequestService {
 
   async getMine(query: Record<string, string>, user: AuthenticatedUser) {
     try {
-      const filter: Record<string, any> = {
-        employee_id: authenticatedUserId(user),
-      };
-      const month = this.monthRange(query.month);
-      if (query.month && !month) {
+      const startAt = this.monthRange(query.month);
+      if (query.month && !startAt) {
         throw new BadRequestException({
           success: false,
           message: 'Tháng cần xem phải có định dạng YYYY-MM.',
         });
       }
-      if (month) filter.start_at = month;
-      if (query.type && query.type !== 'all') filter.type = query.type;
-      if (query.status && query.status !== 'all') filter.status = query.status;
-      const data = await this.requests
-        .find(filter)
-        .sort({ start_at: -1, createdAt: -1 })
-        .limit(100)
-        .lean()
-        .exec();
+      const data = await this.requests.listMine({
+        employeeId: user._id,
+        ...(startAt ? { startAt } : {}),
+        ...(query.type && query.type !== 'all' ? { type: query.type } : {}),
+        ...(query.status && query.status !== 'all'
+          ? { status: query.status }
+          : {}),
+      });
       return { success: true, count: data.length, data };
     } catch (error) {
       this.rethrowOrFail(error, 'Không thể tải lịch sử đơn.');
@@ -89,21 +79,17 @@ export class WorkRequestService {
 
   async stats(monthValue: string, user: AuthenticatedUser) {
     try {
-      const filter: Record<string, any> = {
-        employee_id: authenticatedUserId(user),
-      };
-      const month = this.monthRange(monthValue);
-      if (monthValue && !month) {
+      const startAt = this.monthRange(monthValue);
+      if (monthValue && !startAt) {
         throw new BadRequestException({
           success: false,
           message: 'Tháng cần xem phải có định dạng YYYY-MM.',
         });
       }
-      if (month) filter.start_at = month;
-      const rows = await this.requests
-        .find(filter)
-        .select('type status start_at end_at period')
-        .lean();
+      const rows = await this.requests.listForStats({
+        employeeId: user._id,
+        ...(startAt ? { startAt } : {}),
+      });
       const byType: Record<string, number> = {};
       const approvedByType: Record<string, number> = {};
       const byStatus: Record<string, number> = {};
@@ -145,10 +131,7 @@ export class WorkRequestService {
 
   async cancel(id: string, user: AuthenticatedUser) {
     try {
-      const request = await this.requests.findOne({
-        _id: id,
-        employee_id: authenticatedUserId(user),
-      });
+      const request = await this.requests.findOwned(id, user._id);
       if (!request) {
         throw new NotFoundException({
           success: false,
@@ -161,9 +144,16 @@ export class WorkRequestService {
           message: 'Chỉ có thể hủy đơn đang chờ duyệt.',
         });
       }
-      request.status = 'cancelled';
-      await request.save();
-      return { success: true, data: request };
+      const cancelled = await this.requests.resolvePending(id, {
+        status: 'cancelled',
+      });
+      if (!cancelled) {
+        throw new BadRequestException({
+          success: false,
+          message: 'Chỉ có thể hủy đơn đang chờ duyệt.',
+        });
+      }
+      return { success: true, data: cancelled };
     } catch (error) {
       this.rethrowOrFail(error, 'Không thể hủy đơn.');
     }
@@ -174,13 +164,15 @@ export class WorkRequestService {
     context: ForwardedRequestContext,
   ) {
     try {
-      const filter: Record<string, any> = {};
-      if (query.type && query.type !== 'all') filter.type = query.type;
-      if (query.status && query.status !== 'all') filter.status = query.status;
-      const month = this.monthRange(query.month);
-      if (month) filter.start_at = month;
-      const rows = await this.requests.find(filter).sort({ createdAt: -1 });
-      const data = await this.users.enrichRows(rows, context);
+      const startAt = this.monthRange(query.month);
+      const rows = await this.requests.listForAdmin({
+        ...(startAt ? { startAt } : {}),
+        ...(query.type && query.type !== 'all' ? { type: query.type } : {}),
+        ...(query.status && query.status !== 'all'
+          ? { status: query.status }
+          : {}),
+      });
+      const data = await this.userClient.enrichRows(rows, context);
       return { success: true, count: data.length, data };
     } catch (error) {
       this.rethrowOrFail(error, 'Không thể tải danh sách đơn.');
@@ -216,12 +208,18 @@ export class WorkRequestService {
           message: 'Vui lòng nhập lý do từ chối.',
         });
       }
-      request.status = status;
-      request.reviewed_by = authenticatedUserId(user);
-      request.reviewed_at = new Date();
-      request.reject_reason = status === 'rejected' ? reason : undefined;
-      await request.save();
-      return { success: true, data: request };
+      const reviewed = await this.requests.resolvePending(id, {
+        status,
+        reviewedBy: user._id,
+        rejectReason: status === 'rejected' ? reason : undefined,
+      });
+      if (!reviewed) {
+        throw new BadRequestException({
+          success: false,
+          message: 'Đơn không tồn tại hoặc đã được xử lý.',
+        });
+      }
+      return { success: true, data: reviewed };
     } catch (error) {
       this.rethrowOrFail(
         error,
@@ -239,8 +237,8 @@ export class WorkRequestService {
     const year = Number(match[1]);
     const month = Number(match[2]) - 1;
     return {
-      $gte: new Date(Date.UTC(year, month, 1)),
-      $lt: new Date(Date.UTC(year, month + 1, 1)),
+      from: new Date(Date.UTC(year, month, 1)),
+      to: new Date(Date.UTC(year, month + 1, 1)),
     };
   }
 

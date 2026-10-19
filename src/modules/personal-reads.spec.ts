@@ -1,4 +1,6 @@
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface';
+import type { AttendanceRecordRepository } from '../repositories/attendance-record.repository';
+import type { WorkRequestRepository } from '../repositories/work-request.repository';
 import { AttendanceService } from './attendance/attendance.service';
 import { WorkRequestService } from './work-request/work-request.service';
 
@@ -8,13 +10,12 @@ describe('Truy vấn dữ liệu nhân sự cá nhân', () => {
     role: 'employee',
   };
 
-  it('giới hạn và dùng lean khi tải đơn trong tháng', async () => {
-    const exec = jest.fn().mockResolvedValue([]);
-    const lean = jest.fn().mockReturnValue({ exec });
-    const limit = jest.fn().mockReturnValue({ lean });
-    const sort = jest.fn().mockReturnValue({ limit });
-    const find = jest.fn().mockReturnValue({ sort });
-    const service = new WorkRequestService({ find } as any, {} as any);
+  it('lọc đơn theo tháng của chính nhân viên', async () => {
+    const requests = { listMine: jest.fn().mockResolvedValue([]) };
+    const service = new WorkRequestService(
+      requests as unknown as WorkRequestRepository,
+      {} as never,
+    );
 
     await expect(service.getMine({ month: '2026-09' }, user)).resolves.toEqual({
       success: true,
@@ -22,32 +23,24 @@ describe('Truy vấn dữ liệu nhân sự cá nhân', () => {
       data: [],
     });
 
-    expect(find).toHaveBeenCalledWith({
-      employee_id: user._id,
-      start_at: {
-        $gte: new Date('2026-09-01T00:00:00.000Z'),
-        $lt: new Date('2026-10-01T00:00:00.000Z'),
+    expect(requests.listMine).toHaveBeenCalledWith({
+      employeeId: user._id,
+      startAt: {
+        from: new Date('2026-09-01T00:00:00.000Z'),
+        to: new Date('2026-10-01T00:00:00.000Z'),
       },
     });
-    expect(sort).toHaveBeenCalledWith({ start_at: -1, createdAt: -1 });
-    expect(limit).toHaveBeenCalledWith(100);
-    expect(lean).toHaveBeenCalledTimes(1);
-    expect(exec).toHaveBeenCalledTimes(1);
   });
 
-  it('giới hạn và dùng lean khi tải chấm công theo khoảng ngày', async () => {
+  it('lọc chấm công của chính nhân viên theo khoảng ngày và gắn thông tin nhân viên', async () => {
     const rows = [{ _id: 'attendance-1', date: new Date('2026-09-26') }];
-    const exec = jest.fn().mockResolvedValue(rows);
-    const lean = jest.fn().mockReturnValue({ exec });
-    const limit = jest.fn().mockReturnValue({ lean });
-    const sort = jest.fn().mockReturnValue({ limit });
-    const find = jest.fn().mockReturnValue({ sort });
+    const attendance = { listMine: jest.fn().mockResolvedValue(rows) };
     const service = new AttendanceService(
-      {} as any,
-      { find } as any,
-      {} as any,
-      {} as any,
-      {} as any,
+      {} as never,
+      attendance as unknown as AttendanceRecordRepository,
+      {} as never,
+      {} as never,
+      {} as never,
     );
 
     await expect(
@@ -58,16 +51,9 @@ describe('Truy vấn dữ liệu nhân sự cá nhân', () => {
       data: [{ ...rows[0], employee: user }],
     });
 
-    expect(find).toHaveBeenCalledWith({
-      employee_id: user._id,
-      date: {
-        $gte: new Date('2026-09-01'),
-        $lte: new Date('2026-09-30'),
-      },
+    expect(attendance.listMine).toHaveBeenCalledWith(user._id, {
+      from: new Date('2026-09-01'),
+      to: new Date('2026-09-30'),
     });
-    expect(sort).toHaveBeenCalledWith({ date: -1 });
-    expect(limit).toHaveBeenCalledWith(100);
-    expect(lean).toHaveBeenCalledTimes(1);
-    expect(exec).toHaveBeenCalledTimes(1);
   });
 });

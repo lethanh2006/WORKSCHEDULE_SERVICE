@@ -1,5 +1,6 @@
-import { ConfigService } from '@nestjs/config';
 import { createHmac } from 'node:crypto';
+import { ConfigService } from '@nestjs/config';
+
 import { GatewaySignatureService } from './gateway-signature.service';
 
 describe('GatewaySignatureService', () => {
@@ -10,7 +11,7 @@ describe('GatewaySignatureService', () => {
       new ConfigService({ WORKSCHEDULE_INTERNAL_SECRET: secret }),
     );
     const timestamp = Date.now().toString();
-    const context = 'POST:/api/workschedule/attendance/scan';
+    const context = 'POST:/api/workschedule';
     const payload = 'encoded-user';
     const requestId = 'request-123';
     const signature = createHmac('sha256', secret)
@@ -22,19 +23,29 @@ describe('GatewaySignatureService', () => {
     expect(() => service.assertTrusted(headers)).toThrow('đã được sử dụng');
   });
 
-  it('từ chối chữ ký bị sửa', () => {
+  it('từ chối payload bị đổi hoặc secret yếu', () => {
     const service = new GatewaySignatureService(
       new ConfigService({ WORKSCHEDULE_INTERNAL_SECRET: secret }),
     );
+    const timestamp = Date.now().toString();
+    const signature = createHmac('sha256', secret)
+      .update(`${timestamp}.request-123.encoded-user.GET:/api/workschedule`)
+      .digest('hex');
 
     expect(() =>
       service.assertTrusted({
-        context: 'GET:/api/workschedule/schedule/my',
-        payload: 'encoded-user',
+        context: 'GET:/api/workschedule',
+        payload: 'forged-user',
         requestId: 'request-123',
-        signature: '0'.repeat(64),
-        timestamp: Date.now().toString(),
+        signature,
+        timestamp,
       }),
     ).toThrow('Chữ ký Gateway không hợp lệ');
+    expect(
+      () =>
+        new GatewaySignatureService(
+          new ConfigService({ WORKSCHEDULE_INTERNAL_SECRET: 'short' }),
+        ),
+    ).toThrow('ít nhất 32 byte');
   });
 });

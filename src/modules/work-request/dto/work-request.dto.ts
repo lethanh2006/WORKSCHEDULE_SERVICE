@@ -1,8 +1,8 @@
 import {
   IsArray,
   IsBoolean,
-  IsISO8601,
   IsIn,
+  IsISO8601,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -10,8 +10,8 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import type { WorkPeriod } from '../../../schemas/schedule-entry.schema';
-import type { WorkRequestType } from '../../../schemas/work-request.schema';
+
+import type { WorkPeriod, WorkRequestType } from '../../../repositories/rows';
 
 export class CreateWorkRequestDto {
   @IsIn(['leave', 'late', 'early', 'overtime', 'business_trip', 'remote'])

@@ -1,33 +1,16 @@
 import { Module } from '@nestjs/common';
-import { MongooseModule } from '@nestjs/mongoose';
-import {
-  AttendanceRecord,
-  AttendanceRecordSchema,
-} from '../../schemas/attendance-record.schema';
-import {
-  ScheduleEntry,
-  ScheduleEntrySchema,
-} from '../../schemas/schedule-entry.schema';
-import {
-  ScheduleRequest,
-  ScheduleRequestSchema,
-} from '../../schemas/schedule-request.schema';
+
+import { RepositoriesModule } from '../../repositories/repositories.module';
 import { PolicyModule } from '../policy/policy.module';
 import { UserClientModule } from '../user-client/user-client.module';
+import { ScheduleEntryStore } from './schedule-entry-store';
+import { ScheduleReviewService } from './schedule-review.service';
 import { ScheduleController } from './schedule.controller';
 import { ScheduleService } from './schedule.service';
 
 @Module({
-  imports: [
-    MongooseModule.forFeature([
-      { name: ScheduleRequest.name, schema: ScheduleRequestSchema },
-      { name: ScheduleEntry.name, schema: ScheduleEntrySchema },
-      { name: AttendanceRecord.name, schema: AttendanceRecordSchema },
-    ]),
-    PolicyModule,
-    UserClientModule,
-  ],
+  imports: [RepositoriesModule, PolicyModule, UserClientModule],
   controllers: [ScheduleController],
-  providers: [ScheduleService],
+  providers: [ScheduleService, ScheduleReviewService, ScheduleEntryStore],
 })
 export class ScheduleModule {}
