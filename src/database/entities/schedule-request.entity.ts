@@ -1,4 +1,5 @@
 import {
+  Check,
   Column,
   CreateDateColumn,
   Entity,
@@ -10,6 +11,14 @@ import {
 export type ScheduleRequestStatus = 'pending' | 'approved' | 'rejected';
 
 @Entity({ name: 'schedule_requests' })
+@Check(
+  'schedule_requests_month_check',
+  "month ~ '^[1-9][0-9]{3}-(0[1-9]|1[0-2])$'",
+)
+@Check(
+  'schedule_requests_status_check',
+  "status IN ('pending', 'approved', 'rejected')",
+)
 @Index('schedule_requests_employee_month', ['employeeId', 'month'], {
   unique: true,
   where: 'month IS NOT NULL',

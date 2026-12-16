@@ -62,7 +62,7 @@ function harness(existingEntries: object[] = []) {
   };
   const entries = {
     findByRequest: jest.fn().mockResolvedValue(existingEntries),
-    findByRequests: jest.fn().mockResolvedValue([]),
+    listByRequests: jest.fn().mockResolvedValue([]),
     findOverlap: jest.fn().mockResolvedValue(null),
     insertForRequest: jest.fn().mockResolvedValue(undefined),
     replace: jest.fn().mockResolvedValue(undefined),
@@ -241,7 +241,7 @@ describe('Lịch tháng - phạm vi và ngày Việt Nam', () => {
   it('danh sách tháng trả entry của từng nhân viên cho bảng lịch admin', async () => {
     const { review, requests, entries, users } = harness();
     requests.list.mockResolvedValue([{ _id: 'a' }, { _id: 'b' }]);
-    entries.findByRequests.mockResolvedValue([
+    entries.listByRequests.mockResolvedValue([
       { ...day('2026-10-07'), request_id: 'b' },
     ]);
     users.enrichRows.mockResolvedValue([{ _id: 'a' }, { _id: 'b' }]);

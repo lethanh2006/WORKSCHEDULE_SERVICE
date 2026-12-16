@@ -88,10 +88,6 @@ export class ScheduleEntryRepository {
     return entries.map(toRow);
   }
 
-  findByRequests(requestIds: string[]): Promise<ScheduleEntryRow[]> {
-    return this.listByRequests(requestIds);
-  }
-
   async findByRequest(
     requestId: string,
     manager?: EntityManager,

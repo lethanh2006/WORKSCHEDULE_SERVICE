@@ -1,4 +1,5 @@
 import {
+  Check,
   Column,
   CreateDateColumn,
   Entity,
@@ -9,6 +10,11 @@ import {
 } from 'typeorm';
 
 @Entity({ name: 'attendance_records' })
+@Check(
+  'attendance_records_schedule_type_check',
+  "schedule_type IN ('office', 'remote')",
+)
+@Check('attendance_records_source_check', "source IN ('qr', 'schedule')")
 @Unique('attendance_records_employee_id_date_source_key', [
   'employeeId',
   'date',

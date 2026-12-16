@@ -1,4 +1,5 @@
 import {
+  Check,
   Column,
   CreateDateColumn,
   Entity,
@@ -15,6 +16,19 @@ export type WorkRequestStatus =
   'pending' | 'approved' | 'rejected' | 'cancelled';
 
 @Entity({ name: 'work_requests' })
+@Check(
+  'work_requests_type_check',
+  "type IN ('leave', 'late', 'early', 'overtime', 'business_trip', 'remote')",
+)
+@Check(
+  'work_requests_status_check',
+  "status IN ('pending', 'approved', 'rejected', 'cancelled')",
+)
+@Check(
+  'work_requests_period_check',
+  "period IN ('full_day', 'morning', 'afternoon')",
+)
+@Check('work_requests_estimated_cost_check', 'estimated_cost >= 0')
 @Index('work_requests_employee_start', ['employeeId', 'startAt'])
 @Index('work_requests_employee_created', ['employeeId', 'createdAt'])
 @Index('work_requests_status_created', ['status', 'createdAt'])

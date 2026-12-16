@@ -1,4 +1,5 @@
 import {
+  Check,
   Column,
   CreateDateColumn,
   Entity,
@@ -10,6 +11,7 @@ import {
 export const WORK_POLICY_SINGLETON_KEY = 'default';
 
 @Entity({ name: 'work_policy' })
+@Check('work_policy_singleton_key_check', "singleton_key = 'default'")
 export class WorkPolicyEntity {
   @PrimaryColumn('text')
   id: string;

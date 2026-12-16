@@ -71,7 +71,7 @@ export class ScheduleReviewService {
         query.status && query.status !== 'all' ? query.status : undefined,
       );
       const enriched = await this.userClient.enrichRows(rows, context);
-      const monthEntries = await this.entries.findByRequests(
+      const monthEntries = await this.entries.listByRequests(
         rows.map((row) => row._id),
       );
       const entriesByRequest = groupEntriesByRequest(monthEntries);
