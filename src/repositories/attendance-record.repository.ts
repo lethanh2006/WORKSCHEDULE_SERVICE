@@ -175,7 +175,8 @@ export class AttendanceRecordRepository {
   /**
    * Check-in nguyên tử: tạo bản ghi QR của ngày. Trả null nếu nhân viên đã có bản ghi
    * (đã check-in/out hoặc đã dùng mã này), kể cả khi hai request cùng tạo một lúc.
-   * SQL thuần vì điều kiện nằm ở nhánh ON CONFLICT … DO UPDATE … WHERE của cùng câu lệnh.
+   * SQL thuần: `orUpdate` của TypeORM nhận được điều kiện cho nhánh DO UPDATE, nhưng bốn điều kiện
+   * chặn check-in trùng vẫn phải viết thành chuỗi SQL, nên viết thẳng để đọc trọn một câu lệnh.
    */
   async checkIn(
     employeeId: string,
