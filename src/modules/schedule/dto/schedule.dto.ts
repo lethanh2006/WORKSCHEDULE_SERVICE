@@ -13,7 +13,10 @@ import {
   ValidateNested,
 } from 'class-validator';
 
-import type { ScheduleEntryType, WorkPeriod } from '../../../repositories/rows';
+import type {
+  ScheduleEntryType,
+  WorkPeriod,
+} from '../../../database/entities/schedule-entry.entity';
 
 export class ScheduleEntryDto {
   @IsDateString()

@@ -1,13 +1,16 @@
 import { ServiceUnavailableException } from '@nestjs/common';
+import type { DataSource } from 'typeorm';
 
-import type { Database } from '../../database/database.service';
 import { HealthService } from './health.service';
 
 describe('HealthService', () => {
   const build = (reachable: boolean) =>
     new HealthService({
-      isReachable: () => Promise.resolve(reachable),
-    } as unknown as Database);
+      query: () =>
+        reachable
+          ? Promise.resolve([])
+          : Promise.reject(new Error('connection refused')),
+    } as unknown as DataSource);
 
   it('liveness luôn ok', () => {
     expect(build(false).getLiveness()).toEqual({

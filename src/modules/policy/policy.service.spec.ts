@@ -1,11 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
 
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
-import {
-  WORK_POLICY_SINGLETON_KEY,
-  type WorkPolicyRow,
-} from '../../repositories/rows';
-import type { WorkPolicyRepository } from '../../repositories/work-policy.repository';
+import { WORK_POLICY_SINGLETON_KEY } from '../../database/entities/work-policy.entity';
+import type {
+  WorkPolicyRepository,
+  WorkPolicyRow,
+} from '../../repositories/work-policy.repository';
 import { PolicyService } from './policy.service';
 
 describe('PolicyService', () => {

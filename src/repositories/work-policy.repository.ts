@@ -1,24 +1,48 @@
 import { Injectable } from '@nestjs/common';
+import { DataSource } from 'typeorm';
 
-import { Database } from '../database/database.service';
-import { WORK_POLICY_SINGLETON_KEY, type WorkPolicyRow } from './rows';
-import { asObjectId, firstRow, newObjectId } from './sql';
+import {
+  WORK_POLICY_SINGLETON_KEY,
+  WorkPolicyEntity,
+} from '../database/entities/work-policy.entity';
+import { asObjectId, compact, newObjectId } from '../database/mongo-shape';
 
-const COLUMNS = `id AS "_id", singleton_key, registration_start, registration_end,
-  locked, updated_by, v AS "__v", created_at AS "createdAt", updated_at AS "updatedAt"`;
+export interface WorkPolicyRow {
+  _id: string;
+  singleton_key: typeof WORK_POLICY_SINGLETON_KEY;
+  registration_start: Date;
+  registration_end: Date;
+  locked: boolean;
+  updated_by?: string;
+  __v: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+function toRow(policy: WorkPolicyEntity): WorkPolicyRow {
+  return compact<WorkPolicyRow>({
+    _id: policy.id,
+    singleton_key: policy.singletonKey,
+    registration_start: policy.registrationStart,
+    registration_end: policy.registrationEnd,
+    locked: policy.locked,
+    updated_by: policy.updatedBy,
+    __v: policy.v,
+    createdAt: policy.createdAt,
+    updatedAt: policy.updatedAt,
+  });
+}
 
 /** Toàn bộ truy vấn bảng `work_policy` (chỉ có một chính sách duy nhất). */
 @Injectable()
 export class WorkPolicyRepository {
-  constructor(private readonly database: Database) {}
+  constructor(private readonly dataSource: DataSource) {}
 
   async findSingleton(): Promise<WorkPolicyRow | null> {
-    return firstRow(
-      await this.database.query(
-        `SELECT ${COLUMNS} FROM work_policy WHERE singleton_key = $1`,
-        [WORK_POLICY_SINGLETON_KEY],
-      ),
-    );
+    const policy = await this.dataSource
+      .getRepository(WorkPolicyEntity)
+      .findOneBy({ singletonKey: WORK_POLICY_SINGLETON_KEY });
+    return policy ? toRow(policy) : null;
   }
 
   /** Tạo chính sách mặc định (đang khóa) nếu chưa có; an toàn khi nhiều request cùng gọi. */
@@ -26,11 +50,19 @@ export class WorkPolicyRepository {
     now: Date,
     registrationEnd: Date,
   ): Promise<WorkPolicyRow | null> {
-    await this.database.query(
-      `INSERT INTO work_policy (id, singleton_key, registration_start, registration_end, locked)
-       VALUES ($1, $2, $3, $4, true) ON CONFLICT (singleton_key) DO NOTHING`,
-      [newObjectId(), WORK_POLICY_SINGLETON_KEY, now, registrationEnd],
-    );
+    await this.dataSource
+      .getRepository(WorkPolicyEntity)
+      .createQueryBuilder()
+      .insert()
+      .values({
+        id: newObjectId(),
+        singletonKey: WORK_POLICY_SINGLETON_KEY,
+        registrationStart: now,
+        registrationEnd,
+        locked: true,
+      })
+      .orIgnore()
+      .execute();
     return this.findSingleton();
   }
 
@@ -43,22 +75,20 @@ export class WorkPolicyRepository {
       updated_by: string;
     },
   ): Promise<WorkPolicyRow | null> {
-    return firstRow(
-      await this.database.query(
-        `UPDATE work_policy
-            SET registration_start = $2, registration_end = $3, locked = $4,
-                updated_by = $5, updated_at = now()
-          WHERE id = $1 AND singleton_key = $6
-        RETURNING ${COLUMNS}`,
-        [
-          asObjectId(id),
-          changes.registration_start,
-          changes.registration_end,
-          changes.locked,
-          asObjectId(changes.updated_by),
-          WORK_POLICY_SINGLETON_KEY,
-        ],
-      ),
+    const key = asObjectId(id);
+    if (!key) return null;
+    const policies = this.dataSource.getRepository(WorkPolicyEntity);
+    const result = await policies.update(
+      { id: key, singletonKey: WORK_POLICY_SINGLETON_KEY },
+      {
+        registrationStart: changes.registration_start,
+        registrationEnd: changes.registration_end,
+        locked: changes.locked,
+        updatedBy: asObjectId(changes.updated_by),
+      },
     );
+    if (!result.affected) return null;
+    const policy = await policies.findOneBy({ id: key });
+    return policy ? toRow(policy) : null;
   }
 }

@@ -11,7 +11,8 @@ import {
   Min,
 } from 'class-validator';
 
-import type { WorkPeriod, WorkRequestType } from '../../../repositories/rows';
+import type { WorkPeriod } from '../../../database/entities/schedule-entry.entity';
+import type { WorkRequestType } from '../../../database/entities/work-request.entity';
 
 export class CreateWorkRequestDto {
   @IsIn(['leave', 'late', 'early', 'overtime', 'business_trip', 'remote'])

@@ -58,7 +58,7 @@ export class ScheduleService {
 
   async create(dto: CreateScheduleRequestDto, user: AuthenticatedUser) {
     try {
-      return await this.requests.inTransaction(async (tx) => {
+      return await this.requests.inTransaction(async (manager) => {
         const range = scheduleMonthRange(dto.month);
         if (!range) {
           throw new BadRequestException({
@@ -77,7 +77,7 @@ export class ScheduleService {
         const existing = await this.requests.findByEmployeeMonth(
           employeeId,
           dto.month,
-          tx,
+          manager,
         );
         if (existing) {
           throw new BadRequestException({
@@ -94,12 +94,12 @@ export class ScheduleService {
         await this.scheduleEntryStore.assertPastUnchanged(
           normalized.entries,
           undefined,
-          tx,
+          manager,
         );
         await this.scheduleEntryStore.assertNoLegacyOverlap(
           employeeId,
           normalized.entries,
-          tx,
+          manager,
         );
 
         const request = this.requests.buildPending({
@@ -108,11 +108,11 @@ export class ScheduleService {
           // Giữ trường/index bắt buộc của dữ liệu cũ trong khi nơi đọc đã dùng month.
           weekStart: range.start,
         });
-        await this.requests.save(request, tx);
+        await this.requests.save(request, manager);
         await this.entries.insertForRequest(
           request._id,
           normalized.entries,
-          tx,
+          manager,
         );
         return { success: true, data: request };
       });
@@ -127,9 +127,9 @@ export class ScheduleService {
     user: AuthenticatedUser,
   ) {
     try {
-      return await this.requests.inTransaction(async (tx) => {
+      return await this.requests.inTransaction(async (manager) => {
         const employeeId = user._id;
-        const request = await this.requests.findOwned(id, employeeId, tx);
+        const request = await this.requests.findOwned(id, employeeId, manager);
         if (!request) {
           throw new NotFoundException({
             success: false,
@@ -158,16 +158,20 @@ export class ScheduleService {
         await this.scheduleEntryStore.assertPastUnchanged(
           normalized.entries,
           id,
-          tx,
+          manager,
         );
         await this.scheduleEntryStore.assertNoLegacyOverlap(
           employeeId,
           normalized.entries,
-          tx,
+          manager,
         );
 
-        await this.scheduleEntryStore.replace(id, normalized.entries, tx);
-        const resubmitted = await this.requests.resubmit(id, employeeId, tx);
+        await this.scheduleEntryStore.replace(id, normalized.entries, manager);
+        const resubmitted = await this.requests.resubmit(
+          id,
+          employeeId,
+          manager,
+        );
         if (!resubmitted) {
           throw new BadRequestException({
             success: false,

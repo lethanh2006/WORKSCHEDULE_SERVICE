@@ -1,6 +1,14 @@
 import { BadRequestException, HttpException, HttpStatus } from '@nestjs/common';
 
-import { isUniqueViolation } from '../../repositories/sql';
+/** PostgreSQL báo vi phạm ràng buộc unique bằng mã 23505. */
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === '23505'
+  );
+}
 
 /**
  * Giữ nguyên lỗi HTTP; trùng lịch tháng (vi phạm unique) thành 400; còn lại thành

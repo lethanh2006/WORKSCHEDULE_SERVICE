@@ -10,8 +10,10 @@ import {
   policyScheduleMonth,
   vietnamDateKey,
 } from '../../common/utils/schedule-month';
-import type { WorkPolicyRow } from '../../repositories/rows';
-import { WorkPolicyRepository } from '../../repositories/work-policy.repository';
+import {
+  WorkPolicyRepository,
+  type WorkPolicyRow,
+} from '../../repositories/work-policy.repository';
 import { UpdatePolicyDto } from './dto/update-policy.dto';
 
 @Injectable()

@@ -1,7 +1,15 @@
 import { Global, Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
 
-import { Database } from './database.service';
+import { workscheduleDatabaseOptions } from './database.options';
 
 @Global()
-@Module({ providers: [Database], exports: [Database] })
+@Module({
+  imports: [
+    TypeOrmModule.forRootAsync({
+      useFactory: workscheduleDatabaseOptions,
+    }),
+  ],
+  exports: [TypeOrmModule],
+})
 export class DatabaseModule {}

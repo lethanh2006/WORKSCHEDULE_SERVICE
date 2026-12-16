@@ -8,9 +8,12 @@ import {
 
 import { type AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import type { ForwardedRequestContext } from '../../common/utils/request.util';
-import { AttendanceRecordRepository } from '../../repositories/attendance-record.repository';
+import {
+  AttendanceRecordRepository,
+  type AttendanceRecordRow,
+  type DateRange,
+} from '../../repositories/attendance-record.repository';
 import { QrTokenRepository } from '../../repositories/qr-token.repository';
-import type { AttendanceRecordRow, DateRange } from '../../repositories/rows';
 import { ScheduleEntryRepository } from '../../repositories/schedule-entry.repository';
 import { ScheduleRequestRepository } from '../../repositories/schedule-request.repository';
 import { UserClientService } from '../user-client/user-client.service';

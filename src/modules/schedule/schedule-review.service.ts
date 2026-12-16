@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import type { EntityManager } from 'typeorm';
 
 import { type AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import type { ForwardedRequestContext } from '../../common/utils/request.util';
@@ -10,11 +11,12 @@ import {
   scheduleMonthRange,
   vietnamDateKey,
 } from '../../common/utils/schedule-month';
-import type { Queryable } from '../../database/database.service';
 import { AttendanceRecordRepository } from '../../repositories/attendance-record.repository';
-import type { ScheduleRequestRow } from '../../repositories/rows';
 import { ScheduleEntryRepository } from '../../repositories/schedule-entry.repository';
-import { ScheduleRequestRepository } from '../../repositories/schedule-request.repository';
+import {
+  ScheduleRequestRepository,
+  type ScheduleRequestRow,
+} from '../../repositories/schedule-request.repository';
 import { UserClientService } from '../user-client/user-client.service';
 import {
   BulkApproveScheduleDto,
@@ -102,13 +104,13 @@ export class ScheduleReviewService {
 
   async update(id: string, dto: UpdateScheduleEntriesDto) {
     try {
-      return await this.requests.inTransaction(async (tx) => {
-        const request = await this.requests.findById(id, tx);
+      return await this.requests.inTransaction(async (manager) => {
+        const request = await this.requests.findById(id, manager);
         if (!request) {
           throw new NotFoundException({ success: false, message: 'Not found' });
         }
         // Ghi vào request để tuần tự hoá việc sửa entry với duyệt/xoá.
-        await this.requests.touch(id, tx);
+        await this.requests.touch(id, manager);
         const month = editableRequestMonth(request);
         const normalized = normalizeScheduleEntries(dto.entries, month);
         if (!normalized.entries) {
@@ -120,16 +122,20 @@ export class ScheduleReviewService {
         await this.scheduleEntryStore.assertPastUnchanged(
           normalized.entries,
           id,
-          tx,
+          manager,
         );
         await this.scheduleEntryStore.assertNoLegacyOverlap(
           String(request.employee_id),
           normalized.entries,
-          tx,
+          manager,
         );
-        await this.scheduleEntryStore.replace(id, normalized.entries, tx);
+        await this.scheduleEntryStore.replace(id, normalized.entries, manager);
         if (request.status === 'approved') {
-          await this.syncScheduleAttendance(request, tx, normalized.entries);
+          await this.syncScheduleAttendance(
+            request,
+            manager,
+            normalized.entries,
+          );
         }
         return { success: true, message: 'Updated successfully' };
       });
@@ -140,17 +146,17 @@ export class ScheduleReviewService {
 
   async remove(id: string) {
     try {
-      return await this.requests.inTransaction(async (tx) => {
-        const request = await this.requests.findById(id, tx);
+      return await this.requests.inTransaction(async (manager) => {
+        const request = await this.requests.findById(id, manager);
         if (!request)
           throw new NotFoundException({ success: false, message: 'Not found' });
         editableRequestMonth(request);
-        await this.scheduleEntryStore.assertPastUnchanged([], id, tx);
-        await this.entries.deleteByRequest(id, tx);
+        await this.scheduleEntryStore.assertPastUnchanged([], id, manager);
+        await this.entries.deleteByRequest(id, manager);
         if (request.status === 'approved') {
-          await this.attendanceRecords.dropAllScheduleRecords(request, tx);
+          await this.attendanceRecords.dropAllScheduleRecords(request, manager);
         }
-        await this.requests.remove(id, tx);
+        await this.requests.remove(id, manager);
         return { success: true, message: 'Deleted successfully' };
       });
     } catch (error) {
@@ -179,12 +185,12 @@ export class ScheduleReviewService {
     user: AuthenticatedUser,
   ) {
     try {
-      return await this.requests.inTransaction(async (tx) => {
+      return await this.requests.inTransaction(async (manager) => {
         const request = await this.requests.reject(
           id,
           user._id,
           dto.reason,
-          tx,
+          manager,
         );
         if (!request) {
           throw new BadRequestException({
@@ -238,8 +244,8 @@ export class ScheduleReviewService {
     id: string,
     reviewer: string,
   ): Promise<boolean> {
-    return this.requests.inTransaction(async (tx) => {
-      const current = await this.requests.findById(id, tx);
+    return this.requests.inTransaction(async (manager) => {
+      const current = await this.requests.findById(id, manager);
       if (!current || !['pending', 'approved'].includes(current.status))
         return false;
 
@@ -247,32 +253,32 @@ export class ScheduleReviewService {
         id,
         current.status,
         reviewer,
-        tx,
+        manager,
       );
       if (!request) return false;
-      await this.syncScheduleAttendance(request, tx);
+      await this.syncScheduleAttendance(request, manager);
       return true;
     });
   }
 
   private async syncScheduleAttendance(
     request: ScheduleRequestRow,
-    tx: Queryable,
+    manager: EntityManager,
     scheduleEntries?: NormalizedScheduleEntry[],
   ): Promise<void> {
     const remote = scheduleEntries
       ? scheduleEntries.filter((entry) => entry.type === 'remote')
-      : await this.entries.findRemote(request._id, tx);
+      : await this.entries.findRemote(request._id, manager);
 
     if (remote.length > 0) {
-      await this.attendanceRecords.creditRemoteDays(request, remote, tx);
+      await this.attendanceRecords.creditRemoteDays(request, remote, manager);
     }
 
     await this.attendanceRecords.dropScheduleRecords(
       request,
       requestDateRange(request),
       remote.map((entry) => entry.date),
-      tx,
+      manager,
     );
   }
 }

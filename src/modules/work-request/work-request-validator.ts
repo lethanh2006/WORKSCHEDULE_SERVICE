@@ -1,6 +1,6 @@
 import { inputText } from '../../common/utils/input-text';
-import type { WorkRequestType } from '../../repositories/rows';
-import { asObjectId } from '../../repositories/sql';
+import type { WorkRequestType } from '../../database/entities/work-request.entity';
+import { asObjectId } from '../../database/mongo-shape';
 
 const REQUEST_TYPES = new Set([
   'leave',

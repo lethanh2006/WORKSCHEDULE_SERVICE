@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import type { EntityManager } from 'typeorm';
 
 import { vietnamDateKey } from '../../common/utils/schedule-month';
-import type { Queryable } from '../../database/database.service';
 import { ScheduleEntryRepository } from '../../repositories/schedule-entry.repository';
 import { ScheduleRequestRepository } from '../../repositories/schedule-request.repository';
 import type { NormalizedScheduleEntry } from './schedule-entry-validator';
@@ -21,19 +21,19 @@ export class ScheduleEntryStore {
   replace(
     requestId: string,
     replacement: NormalizedScheduleEntry[],
-    tx: Queryable,
+    manager: EntityManager,
   ): Promise<void> {
-    return this.entries.replace(requestId, replacement, tx);
+    return this.entries.replace(requestId, replacement, manager);
   }
 
   async assertPastUnchanged(
     replacement: NormalizedScheduleEntry[],
     requestId: string | undefined,
-    tx: Queryable,
+    manager: EntityManager,
   ): Promise<void> {
     const today = vietnamDateKey();
     const current = requestId
-      ? await this.entries.findByRequest(requestId, tx)
+      ? await this.entries.findByRequest(requestId, manager)
       : [];
     assertPastEntriesUnchanged(current, replacement, today);
   }
@@ -42,14 +42,14 @@ export class ScheduleEntryStore {
   async assertNoLegacyOverlap(
     employeeId: string,
     replacement: NormalizedScheduleEntry[],
-    tx: Queryable,
+    manager: EntityManager,
   ): Promise<void> {
-    const legacyIds = await this.requests.activeLegacyIds(employeeId, tx);
+    const legacyIds = await this.requests.activeLegacyIds(employeeId, manager);
     if (legacyIds.length === 0) return;
     const overlap = await this.entries.findOverlap(
       legacyIds,
       replacement.map((entry) => entry.date),
-      tx,
+      manager,
     );
     if (overlap)
       throw new BadRequestException({

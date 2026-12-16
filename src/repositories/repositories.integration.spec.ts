@@ -1,13 +1,14 @@
 import { randomBytes } from 'node:crypto';
-import { ConfigService } from '@nestjs/config';
 import { Client } from 'pg';
+import { DataSource } from 'typeorm';
+import type { PostgresConnectionOptions } from 'typeorm/driver/postgres/PostgresConnectionOptions';
 
-import { Database } from '../database/database.service';
+import { workscheduleDatabaseOptions } from '../database/database.options';
+import { newObjectId } from '../database/mongo-shape';
 import { AttendanceRecordRepository } from './attendance-record.repository';
 import { QrTokenRepository } from './qr-token.repository';
 import { ScheduleEntryRepository } from './schedule-entry.repository';
 import { ScheduleRequestRepository } from './schedule-request.repository';
-import { newObjectId } from './sql';
 import { WorkPolicyRepository } from './work-policy.repository';
 import { WorkRequestRepository } from './work-request.repository';
 
@@ -31,7 +32,7 @@ const entry = (
 
 integration('Repository workschedule với PostgreSQL thật', () => {
   const databaseName = `ws_test_${randomBytes(6).toString('hex')}`;
-  let database: Database;
+  let dataSource: DataSource;
   let requests: ScheduleRequestRepository;
   let entries: ScheduleEntryRepository;
   let attendance: AttendanceRecordRepository;
@@ -52,27 +53,33 @@ integration('Repository workschedule với PostgreSQL thật', () => {
     await control.query(`CREATE DATABASE ${databaseName}`);
     await control.end();
     const url = new URL(adminUrl!);
-    const values: Record<string, string> = {
-      WORKSCHEDULE_DB_HOST: url.hostname,
-      WORKSCHEDULE_DB_PORT: url.port || '5432',
+    const savedEnvironment = { ...process.env };
+    Object.assign(process.env, {
       WORKSCHEDULE_DB_USER: decodeURIComponent(url.username),
       WORKSCHEDULE_DB_PASSWORD: decodeURIComponent(url.password) || 'unused',
       WORKSCHEDULE_DB_NAME: databaseName,
-    };
-    database = new Database({
-      get: (key: string) => values[key],
-    } as ConfigService);
-    await database.onModuleInit();
-    requests = new ScheduleRequestRepository(database);
-    entries = new ScheduleEntryRepository(database);
-    attendance = new AttendanceRecordRepository(database);
-    tokens = new QrTokenRepository(database);
-    policies = new WorkPolicyRepository(database);
-    workRequests = new WorkRequestRepository(database);
+    });
+    const options = workscheduleDatabaseOptions() as PostgresConnectionOptions;
+    process.env = savedEnvironment;
+
+    dataSource = new DataSource({
+      ...options,
+      host: url.hostname,
+      port: Number(url.port || 5432),
+      migrationsRun: false,
+    });
+    await dataSource.initialize();
+    await dataSource.runMigrations();
+    requests = new ScheduleRequestRepository(dataSource);
+    entries = new ScheduleEntryRepository(dataSource);
+    attendance = new AttendanceRecordRepository(dataSource);
+    tokens = new QrTokenRepository(dataSource);
+    policies = new WorkPolicyRepository(dataSource);
+    workRequests = new WorkRequestRepository(dataSource);
   }, 30_000);
 
   afterAll(async () => {
-    await database.onModuleDestroy();
+    await dataSource?.destroy();
     const control = await adminClient();
     await control.query(`DROP DATABASE IF EXISTS ${databaseName}`);
     await control.end();
@@ -83,22 +90,24 @@ integration('Repository workschedule với PostgreSQL thật', () => {
     month: string,
     entryList = [entry(`${month}-10`)],
   ) {
-    return requests.inTransaction(async (tx) => {
+    return requests.inTransaction(async (manager) => {
       const request = requests.buildPending({
         employeeId,
         month,
         weekStart: day(`${month}-01`),
       });
-      await requests.save(request, tx);
-      await entries.insertForRequest(request._id, entryList, tx);
+      await requests.save(request, manager);
+      await entries.insertForRequest(request._id, entryList, manager);
       return request;
     });
   }
 
   it('chạy migration lại không lỗi và không áp dụng lần hai', async () => {
-    await expect(database.onModuleInit()).resolves.toBeUndefined();
-    const { rows } = await database.query('SELECT id FROM schema_migrations');
-    expect(rows).toEqual([{ id: '001_initial' }]);
+    await expect(dataSource.runMigrations()).resolves.toEqual([]);
+    const rows = await dataSource.query<Array<{ name: string }>>(
+      'SELECT name FROM workschedule_migrations',
+    );
+    expect(rows).toEqual([{ name: 'InitialWorkscheduleSchema1797000000000' }]);
   });
 
   it('trả đơn đúng hình dạng JSON cũ và bỏ các trường chưa có', async () => {
@@ -160,11 +169,11 @@ integration('Repository workschedule với PostgreSQL thật', () => {
     ]);
     const before = await entries.findByRequest(request._id);
 
-    await requests.inTransaction((tx) =>
+    await requests.inTransaction((manager) =>
       entries.replace(
         request._id,
         [entry('2027-04-01', 'remote'), entry('2027-04-03')],
-        tx,
+        manager,
       ),
     );
 
@@ -181,20 +190,20 @@ integration('Repository workschedule với PostgreSQL thật', () => {
     const owner = newObjectId();
     const request = await createRequest(owner, '2027-05');
 
-    const rejected = await requests.inTransaction((tx) =>
-      requests.reject(request._id, admin, 'Sửa lịch', tx),
+    const rejected = await requests.inTransaction((manager) =>
+      requests.reject(request._id, admin, 'Sửa lịch', manager),
     );
-    const rejectedAgain = await requests.inTransaction((tx) =>
-      requests.reject(request._id, admin, 'Lần hai', tx),
+    const rejectedAgain = await requests.inTransaction((manager) =>
+      requests.reject(request._id, admin, 'Lần hai', manager),
     );
-    const resubmitted = await requests.inTransaction((tx) =>
-      requests.resubmit(request._id, owner, tx),
+    const resubmitted = await requests.inTransaction((manager) =>
+      requests.resubmit(request._id, owner, manager),
     );
-    const approved = await requests.inTransaction((tx) =>
-      requests.approve(request._id, 'pending', admin, tx),
+    const approved = await requests.inTransaction((manager) =>
+      requests.approve(request._id, 'pending', admin, manager),
     );
-    const repeated = await requests.inTransaction((tx) =>
-      requests.approve(request._id, 'approved', admin, tx),
+    const repeated = await requests.inTransaction((manager) =>
+      requests.approve(request._id, 'approved', admin, manager),
     );
 
     expect(rejected).toMatchObject({
@@ -219,17 +228,25 @@ integration('Repository workschedule với PostgreSQL thật', () => {
     ]);
 
     const run = (
-      work: (tx: Parameters<typeof entries.replace>[2]) => Promise<unknown>,
+      work: (
+        manager: Parameters<typeof entries.replace>[2],
+      ) => Promise<unknown>,
     ) =>
-      requests.inTransaction(async (tx) => {
-        await requests.findById(request._id, tx);
-        return work(tx);
+      requests.inTransaction(async (manager) => {
+        await requests.findById(request._id, manager);
+        return work(manager);
       });
     await Promise.all([
-      run((tx) => requests.approve(request._id, 'pending', admin, tx)),
-      run(async (tx) => {
-        await requests.touch(request._id, tx);
-        await entries.replace(request._id, [entry('2027-06-02', 'remote')], tx);
+      run((manager) =>
+        requests.approve(request._id, 'pending', admin, manager),
+      ),
+      run(async (manager) => {
+        await requests.touch(request._id, manager);
+        await entries.replace(
+          request._id,
+          [entry('2027-06-02', 'remote')],
+          manager,
+        );
       }),
     ]);
 
@@ -242,7 +259,7 @@ integration('Repository workschedule với PostgreSQL thật', () => {
   it('lọc theo tháng gồm cả đơn tuần cũ chưa có month', async () => {
     const owner = newObjectId();
     const legacyId = newObjectId();
-    await database.query(
+    await dataSource.query(
       `INSERT INTO schedule_requests (id, employee_id, week_start, status)
        VALUES ($1, $2, $3, 'approved')`,
       [legacyId, owner, day('2027-07-28')],
@@ -258,9 +275,9 @@ integration('Repository workschedule với PostgreSQL thật', () => {
     });
 
     expect(august.map((row) => row.month)).toEqual(['2027-08', undefined]);
-    await expect(requests.activeLegacyIds(owner, database)).resolves.toEqual([
-      legacyId,
-    ]);
+    await expect(
+      requests.activeLegacyIds(owner, dataSource.manager),
+    ).resolves.toEqual([legacyId]);
     await expect(
       requests.listForEmployee(owner, {
         kind: 'week',
@@ -308,9 +325,9 @@ integration('Repository workschedule với PostgreSQL thật', () => {
       { date: day('2027-11-02'), period: 'full_day' as const },
     ];
 
-    await requests.inTransaction(async (tx) => {
-      await attendance.creditRemoteDays(request, remote, tx);
-      await attendance.creditRemoteDays(request, remote, tx);
+    await requests.inTransaction(async (manager) => {
+      await attendance.creditRemoteDays(request, remote, manager);
+      await attendance.creditRemoteDays(request, remote, manager);
     });
     const credited = await attendance.listReport(owner, {});
     expect(credited).toHaveLength(2);
@@ -326,12 +343,12 @@ integration('Repository workschedule với PostgreSQL thật', () => {
       check_out_at: new Date('2027-11-01T05:00:00.000Z'),
     });
 
-    await requests.inTransaction((tx) =>
+    await requests.inTransaction((manager) =>
       attendance.dropScheduleRecords(
         request,
         { start: day('2027-11-01'), end: day('2027-12-01') },
         [day('2027-11-02')],
-        tx,
+        manager,
       ),
     );
     await expect(attendance.listReport(owner, {})).resolves.toMatchObject([
@@ -343,11 +360,11 @@ integration('Repository workschedule với PostgreSQL thật', () => {
     const owner = newObjectId();
     const legacy = { _id: newObjectId(), employee_id: owner };
 
-    await requests.inTransaction((tx) =>
+    await requests.inTransaction((manager) =>
       attendance.creditRemoteDays(
         legacy,
         [{ date: day('2027-11-08'), period: 'afternoon' }],
-        tx,
+        manager,
       ),
     );
 

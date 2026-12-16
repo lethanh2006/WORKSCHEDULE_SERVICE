@@ -3,7 +3,8 @@ import { BadRequestException } from '@nestjs/common';
 import { getWeekStartRange, parseIsoWeek } from '../../common/utils/date';
 import { scheduleMonthRange } from '../../common/utils/schedule-month';
 import { atVietnamTime } from '../../common/utils/vietnam-time';
-import type { RequestPeriod, WorkPeriod } from '../../repositories/rows';
+import type { WorkPeriod } from '../../database/entities/schedule-entry.entity';
+import type { RequestPeriod } from '../../repositories/schedule-request.repository';
 
 export function remoteTimes(date: Date, period: WorkPeriod) {
   if (period === 'morning') {

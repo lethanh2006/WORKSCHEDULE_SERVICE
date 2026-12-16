@@ -1,20 +1,52 @@
 import { Injectable } from '@nestjs/common';
-
-import { Database, type Queryable } from '../database/database.service';
 import {
-  type RequestPeriod,
-  type ScheduleRequestRow,
-  type ScheduleRequestStatus,
-} from './rows';
-import { allRows, asObjectId, firstRow, newObjectId, Params } from './sql';
+  DataSource,
+  EntityManager,
+  In,
+  IsNull,
+  type SelectQueryBuilder,
+} from 'typeorm';
+import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 
-const COLUMNS = `id AS "_id", employee_id, week_start, month, status, submitted_at,
-  reviewed_by, reviewed_at, reject_reason, v AS "__v",
-  created_at AS "createdAt", updated_at AS "updatedAt"`;
+import {
+  ScheduleRequestEntity,
+  type ScheduleRequestStatus,
+} from '../database/entities/schedule-request.entity';
+import { asObjectId, compact, newObjectId } from '../database/mongo-shape';
+
+export interface ScheduleRequestRow {
+  _id: string;
+  employee_id: string;
+  week_start: Date;
+  month?: string;
+  status: ScheduleRequestStatus;
+  submitted_at?: Date;
+  reviewed_by?: string;
+  reviewed_at?: Date;
+  reject_reason?: string;
+  __v: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
 
 /** Các trường đủ dựng lịch tháng của nhân viên. */
-const OVERVIEW_COLUMNS = `id AS "_id", month, week_start, status, submitted_at,
-  reviewed_at, reject_reason`;
+export type ScheduleRequestOverview = Pick<
+  ScheduleRequestRow,
+  | '_id'
+  | 'month'
+  | 'week_start'
+  | 'status'
+  | 'submitted_at'
+  | 'reviewed_at'
+  | 'reject_reason'
+>;
+
+/** Khoảng thời gian mà danh sách đơn lọc theo; `all` là không lọc. */
+export type RequestPeriod =
+  | { kind: 'all' }
+  /** Đơn của tháng, cộng đơn tuần cũ (chưa có month) bắt đầu trong [legacyFrom, to). */
+  | { kind: 'month'; month: string; legacyFrom: Date; to: Date }
+  | { kind: 'week'; from: Date; to: Date };
 
 export interface NewScheduleRequest {
   employeeId: string;
@@ -23,73 +55,96 @@ export interface NewScheduleRequest {
   weekStart: Date;
 }
 
-function periodClause(period: RequestPeriod, params: Params): string {
+function toRow(request: ScheduleRequestEntity): ScheduleRequestRow {
+  return compact<ScheduleRequestRow>({
+    _id: request.id,
+    employee_id: request.employeeId,
+    week_start: request.weekStart,
+    month: request.month,
+    status: request.status,
+    submitted_at: request.submittedAt,
+    reviewed_by: request.reviewedBy,
+    reviewed_at: request.reviewedAt,
+    reject_reason: request.rejectReason,
+    __v: request.v,
+    createdAt: request.createdAt,
+    updatedAt: request.updatedAt,
+  });
+}
+
+function inPeriod(
+  query: SelectQueryBuilder<ScheduleRequestEntity>,
+  period: RequestPeriod,
+): SelectQueryBuilder<ScheduleRequestEntity> {
   switch (period.kind) {
     case 'all':
-      return 'TRUE';
+      return query;
     case 'week':
-      return `(week_start >= ${params.add(period.from)} AND week_start < ${params.add(period.to)})`;
+      return query.andWhere(
+        'request.week_start >= :from AND request.week_start < :to',
+        { from: period.from, to: period.to },
+      );
     case 'month':
-      return `(month = ${params.add(period.month)} OR (month IS NULL
-        AND week_start >= ${params.add(period.legacyFrom)} AND week_start < ${params.add(period.to)}))`;
+      return query.andWhere(
+        `(request.month = :month OR (request.month IS NULL
+          AND request.week_start >= :legacyFrom AND request.week_start < :to))`,
+        { month: period.month, legacyFrom: period.legacyFrom, to: period.to },
+      );
   }
 }
 
 /** Toàn bộ truy vấn bảng `schedule_requests`. */
 @Injectable()
 export class ScheduleRequestRepository {
-  constructor(private readonly database: Database) {}
+  constructor(private readonly dataSource: DataSource) {}
 
-  inTransaction<T>(work: (tx: Queryable) => Promise<T>): Promise<T> {
-    return this.database.transaction(work);
+  inTransaction<T>(work: (manager: EntityManager) => Promise<T>): Promise<T> {
+    return this.dataSource.transaction(work);
   }
 
   async findByEmployeeMonth(
     employeeId: string,
     month: string,
-    tx: Queryable,
+    manager: EntityManager,
   ): Promise<ScheduleRequestRow | null> {
     const employee = asObjectId(employeeId);
     if (!employee) return null;
-    return firstRow(
-      await tx.query(
-        `SELECT ${COLUMNS} FROM schedule_requests WHERE employee_id = $1 AND month = $2`,
-        [employee, month],
-      ),
-    );
+    const request = await manager
+      .getRepository(ScheduleRequestEntity)
+      .findOneBy({ employeeId: employee, month });
+    return request ? toRow(request) : null;
   }
 
   /** Đơn của đúng nhân viên đó (khóa dòng cho đến hết transaction); null nếu không phải của họ. */
   async findOwned(
     id: string,
     employeeId: string,
-    tx: Queryable,
+    manager: EntityManager,
   ): Promise<ScheduleRequestRow | null> {
     const key = asObjectId(id);
     const employee = asObjectId(employeeId);
     if (!key || !employee) return null;
-    return firstRow(
-      await tx.query(
-        `SELECT ${COLUMNS} FROM schedule_requests
-          WHERE id = $1 AND employee_id = $2 FOR UPDATE`,
-        [key, employee],
-      ),
-    );
+    const request = await manager.getRepository(ScheduleRequestEntity).findOne({
+      where: { id: key, employeeId: employee },
+      lock: { mode: 'pessimistic_write' },
+    });
+    return request ? toRow(request) : null;
   }
 
   /** Trong transaction thì khóa dòng, để các thao tác sửa/duyệt/xóa cùng một đơn xếp hàng. */
   async findById(
     id: string,
-    tx?: Queryable,
+    manager?: EntityManager,
   ): Promise<ScheduleRequestRow | null> {
     const key = asObjectId(id);
     if (!key) return null;
-    return firstRow(
-      await (tx ?? this.database).query(
-        `SELECT ${COLUMNS} FROM schedule_requests WHERE id = $1${tx ? ' FOR UPDATE' : ''}`,
-        [key],
-      ),
-    );
+    const request = await (manager ?? this.dataSource.manager)
+      .getRepository(ScheduleRequestEntity)
+      .findOne({
+        where: { id: key },
+        ...(manager ? { lock: { mode: 'pessimistic_write' as const } } : {}),
+      });
+    return request ? toRow(request) : null;
   }
 
   /** Đơn của một nhân viên theo kỳ, mới nhất trước. */
@@ -99,92 +154,127 @@ export class ScheduleRequestRepository {
   ): Promise<ScheduleRequestRow[]> {
     const employee = asObjectId(employeeId);
     if (!employee) return [];
-    const params = new Params();
-    const owner = params.add(employee);
-    return allRows(
-      await this.database.query(
-        `SELECT ${COLUMNS} FROM schedule_requests
-          WHERE employee_id = ${owner} AND ${periodClause(period, params)}
-          ORDER BY week_start DESC, created_at, id`,
-        params.values,
-      ),
-    );
+    const requests = await inPeriod(
+      this.dataSource
+        .getRepository(ScheduleRequestEntity)
+        .createQueryBuilder('request')
+        .where('request.employee_id = :employee', { employee }),
+      period,
+    )
+      .orderBy('request.week_start', 'DESC')
+      .addOrderBy('request.created_at')
+      .addOrderBy('request.id')
+      .getMany();
+    return requests.map(toRow);
   }
 
   async listOverviewForEmployee(
     employeeId: string,
-  ): Promise<ScheduleRequestRow[]> {
+  ): Promise<ScheduleRequestOverview[]> {
     const employee = asObjectId(employeeId);
     if (!employee) return [];
-    return allRows(
-      await this.database.query(
-        `SELECT ${OVERVIEW_COLUMNS} FROM schedule_requests WHERE employee_id = $1`,
-        [employee],
-      ),
+    const requests = await this.dataSource
+      .getRepository(ScheduleRequestEntity)
+      .find({
+        select: {
+          id: true,
+          month: true,
+          weekStart: true,
+          status: true,
+          submittedAt: true,
+          reviewedAt: true,
+          rejectReason: true,
+        },
+        where: { employeeId: employee },
+      });
+    return requests.map((request) =>
+      compact<ScheduleRequestOverview>({
+        _id: request.id,
+        month: request.month,
+        week_start: request.weekStart,
+        status: request.status,
+        submitted_at: request.submittedAt,
+        reviewed_at: request.reviewedAt,
+        reject_reason: request.rejectReason,
+      }),
     );
   }
 
   async listPending(period: RequestPeriod): Promise<ScheduleRequestRow[]> {
-    const params = new Params();
-    return allRows(
-      await this.database.query(
-        `SELECT ${COLUMNS} FROM schedule_requests
-          WHERE status = 'pending' AND ${periodClause(period, params)}
-          ORDER BY submitted_at NULLS FIRST, id`,
-        params.values,
-      ),
-    );
+    const requests = await inPeriod(
+      this.dataSource
+        .getRepository(ScheduleRequestEntity)
+        .createQueryBuilder('request')
+        .where("request.status = 'pending'"),
+      period,
+    )
+      .orderBy('request.submitted_at', 'ASC', 'NULLS FIRST')
+      .addOrderBy('request.id')
+      .getMany();
+    return requests.map(toRow);
   }
 
   async list(
     period: RequestPeriod,
     status?: string,
   ): Promise<ScheduleRequestRow[]> {
-    const params = new Params();
-    const clauses = [periodClause(period, params)];
-    if (status) clauses.push(`status = ${params.add(status)}`);
-    return allRows(
-      await this.database.query(
-        `SELECT ${COLUMNS} FROM schedule_requests
-          WHERE ${clauses.join(' AND ')}
-          ORDER BY week_start DESC, created_at, id`,
-        params.values,
-      ),
+    const query = inPeriod(
+      this.dataSource
+        .getRepository(ScheduleRequestEntity)
+        .createQueryBuilder('request'),
+      period,
     );
+    if (status) query.andWhere('request.status = :status', { status });
+    const requests = await query
+      .orderBy('request.week_start', 'DESC')
+      .addOrderBy('request.created_at')
+      .addOrderBy('request.id')
+      .getMany();
+    return requests.map(toRow);
   }
 
   /** Id các đơn đã duyệt theo kỳ (cho heatmap). */
   async approvedIds(period: RequestPeriod): Promise<string[]> {
-    const params = new Params();
-    const result = await this.database.query<{ id: string }>(
-      `SELECT id FROM schedule_requests
-        WHERE status = 'approved' AND ${periodClause(period, params)}`,
-      params.values,
-    );
-    return result.rows.map((row) => row.id);
+    const requests = await inPeriod(
+      this.dataSource
+        .getRepository(ScheduleRequestEntity)
+        .createQueryBuilder('request')
+        .select('request.id')
+        .where("request.status = 'approved'"),
+      period,
+    ).getMany();
+    return requests.map((request) => request.id);
   }
 
   /** Id mọi đơn đã duyệt của nhân viên; chỉ cần để tra entry. */
   async approvedIdsOf(employeeId: string): Promise<string[]> {
     const employee = asObjectId(employeeId);
     if (!employee) return [];
-    const result = await this.database.query<{ id: string }>(
-      `SELECT id FROM schedule_requests WHERE employee_id = $1 AND status = 'approved'`,
-      [employee],
-    );
-    return result.rows.map((row) => row.id);
+    const requests = await this.dataSource
+      .getRepository(ScheduleRequestEntity)
+      .find({
+        select: { id: true },
+        where: { employeeId: employee, status: 'approved' },
+      });
+    return requests.map((request) => request.id);
   }
 
   /** Id các đơn tuần cũ (chưa có month) còn hiệu lực của nhân viên. */
-  async activeLegacyIds(employeeId: string, tx: Queryable): Promise<string[]> {
+  async activeLegacyIds(
+    employeeId: string,
+    manager: EntityManager,
+  ): Promise<string[]> {
     const employee = asObjectId(employeeId);
     if (!employee) return [];
-    const result = await tx.query<{ id: string }>(
-      `SELECT id FROM schedule_requests
-        WHERE employee_id = $1 AND month IS NULL AND status IN ('pending', 'approved')`,
-      [employee],
-    );
-    return result.rows.map((row) => row.id);
+    const requests = await manager.getRepository(ScheduleRequestEntity).find({
+      select: { id: true },
+      where: {
+        employeeId: employee,
+        month: IsNull(),
+        status: In(['pending', 'approved']),
+      },
+    });
+    return requests.map((request) => request.id);
   }
 
   /** Dựng đơn chờ duyệt mới nhưng chưa lưu; `_id` đã có để gắn entry sau khi lưu. */
@@ -208,48 +298,52 @@ export class ScheduleRequestRepository {
   }
 
   /** Lưu đơn mới; trùng (nhân viên, tháng) ném lỗi unique của PostgreSQL. */
-  async save(request: ScheduleRequestRow, tx: Queryable): Promise<void> {
-    await tx.query(
-      `INSERT INTO schedule_requests
-         (id, employee_id, week_start, month, status, submitted_at, v, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [
-        request._id,
-        request.employee_id,
-        request.week_start,
-        request.month ?? null,
-        request.status,
-        request.submitted_at ?? null,
-        request.__v,
-        request.createdAt,
-        request.updatedAt,
-      ],
-    );
+  async save(
+    request: ScheduleRequestRow,
+    manager: EntityManager,
+  ): Promise<void> {
+    await manager.getRepository(ScheduleRequestEntity).insert({
+      id: request._id,
+      employeeId: request.employee_id,
+      weekStart: request.week_start,
+      month: request.month ?? null,
+      status: request.status,
+      submittedAt: request.submitted_at ?? null,
+      v: request.__v,
+      createdAt: request.createdAt,
+      updatedAt: request.updatedAt,
+    });
   }
 
   /** Tăng `__v` mỗi lần quản lý sửa lịch của đơn. */
-  async touch(id: string, tx: Queryable): Promise<void> {
-    await tx.query(
-      `UPDATE schedule_requests SET v = v + 1, updated_at = now() WHERE id = $1`,
-      [asObjectId(id)],
-    );
+  async touch(id: string, manager: EntityManager): Promise<void> {
+    const key = asObjectId(id);
+    if (!key) return;
+    await manager
+      .getRepository(ScheduleRequestEntity)
+      .update({ id: key }, { v: () => 'v + 1' });
   }
 
   /** rejected -> pending, xóa dấu vết duyệt cũ; null nếu đơn đã đổi trạng thái. */
   async resubmit(
     id: string,
     employeeId: string,
-    tx: Queryable,
+    manager: EntityManager,
   ): Promise<ScheduleRequestRow | null> {
-    return firstRow(
-      await tx.query(
-        `UPDATE schedule_requests
-            SET status = 'pending', submitted_at = $3, reject_reason = NULL,
-                reviewed_by = NULL, reviewed_at = NULL, updated_at = now()
-          WHERE id = $1 AND employee_id = $2 AND status = 'rejected'
-        RETURNING ${COLUMNS}`,
-        [asObjectId(id), asObjectId(employeeId), new Date()],
-      ),
+    const key = asObjectId(id);
+    const employee = asObjectId(employeeId);
+    if (!key || !employee) return null;
+    return this.updateWhere(
+      manager,
+      key,
+      { employeeId: employee, status: 'rejected' },
+      {
+        status: 'pending',
+        submittedAt: new Date(),
+        rejectReason: null,
+        reviewedBy: null,
+        reviewedAt: null,
+      },
     );
   }
 
@@ -258,19 +352,20 @@ export class ScheduleRequestRepository {
     id: string,
     reviewerId: string,
     reason: string,
-    tx: Queryable,
+    manager: EntityManager,
   ): Promise<ScheduleRequestRow | null> {
     const key = asObjectId(id);
     if (!key) return null;
-    return firstRow(
-      await tx.query(
-        `UPDATE schedule_requests
-            SET status = 'rejected', reject_reason = $2, reviewed_by = $3,
-                reviewed_at = now(), updated_at = now()
-          WHERE id = $1 AND status = 'pending'
-        RETURNING ${COLUMNS}`,
-        [key, reason, asObjectId(reviewerId)],
-      ),
+    return this.updateWhere(
+      manager,
+      key,
+      { status: 'pending' },
+      {
+        status: 'rejected',
+        rejectReason: reason,
+        reviewedBy: asObjectId(reviewerId),
+        reviewedAt: () => 'now()',
+      },
     );
   }
 
@@ -282,27 +377,44 @@ export class ScheduleRequestRepository {
     id: string,
     currentStatus: ScheduleRequestStatus,
     reviewerId: string,
-    tx: Queryable,
+    manager: EntityManager,
   ): Promise<ScheduleRequestRow | null> {
     const key = asObjectId(id);
     if (!key) return null;
-    return firstRow(
-      await tx.query(
-        `UPDATE schedule_requests
-            SET v = v + 1, updated_at = now(),
-                status = CASE WHEN status = 'pending' THEN 'approved' ELSE status END,
-                reviewed_by = CASE WHEN status = 'pending' THEN $3 ELSE reviewed_by END,
-                reviewed_at = CASE WHEN status = 'pending' THEN now() ELSE reviewed_at END
-          WHERE id = $1 AND status = $2
-        RETURNING ${COLUMNS}`,
-        [key, currentStatus, asObjectId(reviewerId)],
-      ),
+    return this.updateWhere(
+      manager,
+      key,
+      { status: currentStatus },
+      {
+        v: () => 'v + 1',
+        ...(currentStatus === 'pending'
+          ? {
+              status: 'approved' as const,
+              reviewedBy: asObjectId(reviewerId),
+              reviewedAt: () => 'now()',
+            }
+          : {}),
+      },
     );
   }
 
-  async remove(id: string, tx: Queryable): Promise<void> {
-    await tx.query(`DELETE FROM schedule_requests WHERE id = $1`, [
-      asObjectId(id),
-    ]);
+  async remove(id: string, manager: EntityManager): Promise<void> {
+    const key = asObjectId(id);
+    if (!key) return;
+    await manager.getRepository(ScheduleRequestEntity).delete({ id: key });
+  }
+
+  /** Cập nhật đơn nếu còn khớp `expected`; trả bản mới, hoặc null nếu đơn đã đổi. */
+  private async updateWhere(
+    manager: EntityManager,
+    id: string,
+    expected: Pick<Partial<ScheduleRequestEntity>, 'employeeId' | 'status'>,
+    changes: QueryDeepPartialEntity<ScheduleRequestEntity>,
+  ): Promise<ScheduleRequestRow | null> {
+    const requests = manager.getRepository(ScheduleRequestEntity);
+    const result = await requests.update({ id, ...expected }, changes);
+    if (!result.affected) return null;
+    const request = await requests.findOneBy({ id });
+    return request ? toRow(request) : null;
   }
 }

@@ -1,6 +1,5 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
-
-import { Database } from '../../database/database.service';
+import { DataSource } from 'typeorm';
 
 export interface Health {
   status: 'ok' | 'error';
@@ -10,7 +9,7 @@ export interface Health {
 
 @Injectable()
 export class HealthService {
-  constructor(private readonly database: Database) {}
+  constructor(private readonly dataSource: DataSource) {}
 
   getLiveness(): Health {
     return { status: 'ok', service: 'workschedule' };
@@ -18,7 +17,7 @@ export class HealthService {
 
   async getReadiness(): Promise<Health> {
     const dependencies: Record<string, 'up' | 'down'> = {
-      postgres: (await this.database.isReachable()) ? 'up' : 'down',
+      postgres: (await this.isPostgresReachable()) ? 'up' : 'down',
     };
     const ready = Object.values(dependencies).every((state) => state === 'up');
     const result: Health = {
@@ -28,5 +27,14 @@ export class HealthService {
     };
     if (!ready) throw new ServiceUnavailableException(result);
     return result;
+  }
+
+  private async isPostgresReachable(): Promise<boolean> {
+    try {
+      await this.dataSource.query('SELECT 1');
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
