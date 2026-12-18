@@ -128,11 +128,10 @@ export class AttendanceService {
 
   async getMine(query: Record<string, string>, user: AuthenticatedUser) {
     try {
-      const rows = await this.attendanceRecords.listMine(
+      const data = await this.attendanceRecords.listMine(
         user._id,
         dateRange(query),
       );
-      const data = rows.map((row) => ({ ...row, employee: user }));
       return { success: true, count: data.length, data };
     } catch {
       this.fail('Lỗi hệ thống');

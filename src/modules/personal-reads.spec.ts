@@ -31,7 +31,7 @@ describe('Truy vấn dữ liệu nhân sự cá nhân', () => {
     });
   });
 
-  it('lọc chấm công của chính nhân viên theo khoảng ngày và gắn thông tin nhân viên', async () => {
+  it('lọc chấm công của chính nhân viên theo khoảng ngày', async () => {
     const rows = [{ _id: 'attendance-1', date: new Date('2026-09-26') }];
     const attendance = { listMine: jest.fn().mockResolvedValue(rows) };
     const service = new AttendanceService(
@@ -46,7 +46,7 @@ describe('Truy vấn dữ liệu nhân sự cá nhân', () => {
     ).resolves.toEqual({
       success: true,
       count: 1,
-      data: [{ ...rows[0], employee: user }],
+      data: rows,
     });
 
     expect(attendance.listMine).toHaveBeenCalledWith(user._id, {
