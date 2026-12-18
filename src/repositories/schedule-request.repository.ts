@@ -1,10 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import {
+  And,
   DataSource,
   EntityManager,
+  type FindOptionsWhere,
   In,
   IsNull,
-  type SelectQueryBuilder,
+  LessThan,
+  MoreThanOrEqual,
 } from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 
@@ -72,24 +75,33 @@ function toRow(request: ScheduleRequestEntity): ScheduleRequestRow {
   });
 }
 
+/** Điều kiện `where` của `find` theo kỳ; mảng nhiều phần tử là OR giữa các nhánh. */
 function inPeriod(
-  query: SelectQueryBuilder<ScheduleRequestEntity>,
+  base: FindOptionsWhere<ScheduleRequestEntity>,
   period: RequestPeriod,
-): SelectQueryBuilder<ScheduleRequestEntity> {
+): FindOptionsWhere<ScheduleRequestEntity>[] {
   switch (period.kind) {
     case 'all':
-      return query;
+      return [base];
     case 'week':
-      return query.andWhere(
-        'request.week_start >= :from AND request.week_start < :to',
-        { from: period.from, to: period.to },
-      );
+      return [
+        {
+          ...base,
+          weekStart: And(MoreThanOrEqual(period.from), LessThan(period.to)),
+        },
+      ];
     case 'month':
-      return query.andWhere(
-        `(request.month = :month OR (request.month IS NULL
-          AND request.week_start >= :legacyFrom AND request.week_start < :to))`,
-        { month: period.month, legacyFrom: period.legacyFrom, to: period.to },
-      );
+      return [
+        { ...base, month: period.month },
+        {
+          ...base,
+          month: IsNull(),
+          weekStart: And(
+            MoreThanOrEqual(period.legacyFrom),
+            LessThan(period.to),
+          ),
+        },
+      ];
   }
 }
 
@@ -154,17 +166,12 @@ export class ScheduleRequestRepository {
   ): Promise<ScheduleRequestRow[]> {
     const employee = asObjectId(employeeId);
     if (!employee) return [];
-    const requests = await inPeriod(
-      this.dataSource
-        .getRepository(ScheduleRequestEntity)
-        .createQueryBuilder('request')
-        .where('request.employee_id = :employee', { employee }),
-      period,
-    )
-      .orderBy('request.week_start', 'DESC')
-      .addOrderBy('request.created_at')
-      .addOrderBy('request.id')
-      .getMany();
+    const requests = await this.dataSource
+      .getRepository(ScheduleRequestEntity)
+      .find({
+        where: inPeriod({ employeeId: employee }, period),
+        order: { weekStart: 'DESC', createdAt: 'ASC', id: 'ASC' },
+      });
     return requests.map(toRow);
   }
 
@@ -201,16 +208,12 @@ export class ScheduleRequestRepository {
   }
 
   async listPending(period: RequestPeriod): Promise<ScheduleRequestRow[]> {
-    const requests = await inPeriod(
-      this.dataSource
-        .getRepository(ScheduleRequestEntity)
-        .createQueryBuilder('request')
-        .where("request.status = 'pending'"),
-      period,
-    )
-      .orderBy('request.submitted_at', 'ASC', 'NULLS FIRST')
-      .addOrderBy('request.id')
-      .getMany();
+    const requests = await this.dataSource
+      .getRepository(ScheduleRequestEntity)
+      .find({
+        where: inPeriod({ status: 'pending' }, period),
+        order: { submittedAt: { direction: 'ASC', nulls: 'FIRST' }, id: 'ASC' },
+      });
     return requests.map(toRow);
   }
 
@@ -218,31 +221,27 @@ export class ScheduleRequestRepository {
     period: RequestPeriod,
     status?: string,
   ): Promise<ScheduleRequestRow[]> {
-    const query = inPeriod(
-      this.dataSource
-        .getRepository(ScheduleRequestEntity)
-        .createQueryBuilder('request'),
-      period,
-    );
-    if (status) query.andWhere('request.status = :status', { status });
-    const requests = await query
-      .orderBy('request.week_start', 'DESC')
-      .addOrderBy('request.created_at')
-      .addOrderBy('request.id')
-      .getMany();
+    const requests = await this.dataSource
+      .getRepository(ScheduleRequestEntity)
+      .find({
+        // status lấy từ query string, chưa kiểm; giá trị lạ chỉ làm truy vấn không khớp dòng nào.
+        where: inPeriod(
+          status ? { status: status as ScheduleRequestStatus } : {},
+          period,
+        ),
+        order: { weekStart: 'DESC', createdAt: 'ASC', id: 'ASC' },
+      });
     return requests.map(toRow);
   }
 
   /** Id các đơn đã duyệt theo kỳ (cho heatmap). */
   async approvedIds(period: RequestPeriod): Promise<string[]> {
-    const requests = await inPeriod(
-      this.dataSource
-        .getRepository(ScheduleRequestEntity)
-        .createQueryBuilder('request')
-        .select('request.id')
-        .where("request.status = 'approved'"),
-      period,
-    ).getMany();
+    const requests = await this.dataSource
+      .getRepository(ScheduleRequestEntity)
+      .find({
+        select: { id: true },
+        where: inPeriod({ status: 'approved' }, period),
+      });
     return requests.map((request) => request.id);
   }
 

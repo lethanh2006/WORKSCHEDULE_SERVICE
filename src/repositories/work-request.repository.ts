@@ -1,5 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import { DataSource, In, type SelectQueryBuilder } from 'typeorm';
+import {
+  And,
+  DataSource,
+  type FindOptionsWhere,
+  In,
+  LessThan,
+  MoreThanOrEqual,
+} from 'typeorm';
 
 import type { WorkPeriod } from '../database/entities/schedule-entry.entity';
 import {
@@ -72,29 +79,23 @@ function toRow(request: WorkRequestEntity): WorkRequestRow {
   });
 }
 
-/** Áp bộ lọc vào truy vấn; null nếu id nhân viên sai định dạng (không khớp đơn nào). */
+/** Điều kiện `where` của `find`; null nếu id nhân viên sai định dạng (không khớp đơn nào). */
 function filtered(
-  query: SelectQueryBuilder<WorkRequestEntity>,
   filter: WorkRequestFilter,
-): SelectQueryBuilder<WorkRequestEntity> | null {
-  if (filter.employeeId !== undefined) {
-    const employee = asObjectId(filter.employeeId);
-    if (!employee) return null;
-    query.andWhere('request.employee_id = :employee', { employee });
-  }
-  if (filter.type) {
-    query.andWhere('request.type = :type', { type: filter.type });
-  }
-  if (filter.status) {
-    query.andWhere('request.status = :status', { status: filter.status });
-  }
-  if (filter.startAt) {
-    query.andWhere(
-      'request.start_at >= :from AND request.start_at < :to',
-      filter.startAt,
-    );
-  }
-  return query;
+): FindOptionsWhere<WorkRequestEntity> | null {
+  const employee =
+    filter.employeeId === undefined ? undefined : asObjectId(filter.employeeId);
+  if (employee === null) return null;
+  const { startAt } = filter;
+  // type/status lấy từ query string, chưa kiểm; giá trị lạ chỉ làm truy vấn không khớp dòng nào.
+  return {
+    employeeId: employee,
+    type: (filter.type || undefined) as WorkRequestType | undefined,
+    status: (filter.status || undefined) as WorkRequestStatus | undefined,
+    startAt: startAt
+      ? And(MoreThanOrEqual(startAt.from), LessThan(startAt.to))
+      : undefined,
+  };
 }
 
 /** Toàn bộ truy vấn bảng `work_requests` (đơn nghỉ, đi muộn, làm thêm...). */
@@ -148,30 +149,33 @@ export class WorkRequestRepository {
 
   /** Đơn của một nhân viên, mới nhất trước, tối đa 100. */
   async listMine(filter: WorkRequestFilter): Promise<WorkRequestRow[]> {
-    const query = filtered(this.query(), filter);
-    if (!query) return [];
-    const requests = await query
-      .orderBy('request.start_at', 'DESC')
-      .addOrderBy('request.created_at', 'DESC')
-      .addOrderBy('request.id')
-      .limit(100)
-      .getMany();
+    const where = filtered(filter);
+    if (!where) return [];
+    const requests = await this.dataSource
+      .getRepository(WorkRequestEntity)
+      .find({
+        where,
+        order: { startAt: 'DESC', createdAt: 'DESC', id: 'ASC' },
+        take: 100,
+      });
     return requests.map(toRow);
   }
 
   async listForStats(filter: WorkRequestFilter): Promise<WorkRequestStats[]> {
-    const query = filtered(
-      this.query().select([
-        'request.type',
-        'request.status',
-        'request.startAt',
-        'request.endAt',
-        'request.period',
-      ]),
-      filter,
-    );
-    if (!query) return [];
-    const requests = await query.getMany();
+    const where = filtered(filter);
+    if (!where) return [];
+    const requests = await this.dataSource
+      .getRepository(WorkRequestEntity)
+      .find({
+        select: {
+          type: true,
+          status: true,
+          startAt: true,
+          endAt: true,
+          period: true,
+        },
+        where,
+      });
     return requests.map((request) =>
       compact<WorkRequestStats>({
         type: request.type,
@@ -206,12 +210,11 @@ export class WorkRequestRepository {
   }
 
   async listForAdmin(filter: WorkRequestFilter): Promise<WorkRequestRow[]> {
-    const query = filtered(this.query(), filter);
-    if (!query) return [];
-    const requests = await query
-      .orderBy('request.created_at', 'DESC')
-      .addOrderBy('request.id')
-      .getMany();
+    const where = filtered(filter);
+    if (!where) return [];
+    const requests = await this.dataSource
+      .getRepository(WorkRequestEntity)
+      .find({ where, order: { createdAt: 'DESC', id: 'ASC' } });
     return requests.map(toRow);
   }
 
@@ -240,11 +243,5 @@ export class WorkRequestRepository {
     if (!result.affected) return null;
     const request = await requests.findOneBy({ id: key });
     return request ? toRow(request) : null;
-  }
-
-  private query(): SelectQueryBuilder<WorkRequestEntity> {
-    return this.dataSource
-      .getRepository(WorkRequestEntity)
-      .createQueryBuilder('request');
   }
 }

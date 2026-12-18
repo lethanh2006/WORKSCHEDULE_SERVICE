@@ -1,10 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import {
+  And,
+  Between,
   DataSource,
   EntityManager,
+  type FindOperator,
+  In,
   IsNull,
+  LessThan,
+  LessThanOrEqual,
+  MoreThanOrEqual,
   Not,
-  type SelectQueryBuilder,
 } from 'typeorm';
 
 import { AttendanceRecordEntity } from '../database/entities/attendance-record.entity';
@@ -57,13 +63,12 @@ function toRow(record: AttendanceRecordEntity): AttendanceRecordRow {
   });
 }
 
-function inRange(
-  query: SelectQueryBuilder<AttendanceRecordEntity>,
-  range: DateRange,
-): SelectQueryBuilder<AttendanceRecordEntity> {
-  if (range.from) query.andWhere('record.date >= :from', { from: range.from });
-  if (range.to) query.andWhere('record.date <= :to', { to: range.to });
-  return query;
+/** Ngày trong [from, to]; không có mốc nào thì trả undefined, `find` bỏ qua điều kiện đó. */
+function inRange(range: DateRange): FindOperator<Date> | undefined {
+  if (range.from && range.to) return Between(range.from, range.to);
+  if (range.from) return MoreThanOrEqual(range.from);
+  if (range.to) return LessThanOrEqual(range.to);
+  return undefined;
 }
 
 /** Đơn tuần cũ không có month thì không gắn `schedule_request_id`. */
@@ -127,24 +132,16 @@ export class AttendanceRecordRepository {
   ): Promise<void> {
     const employee = asObjectId(request.employee_id);
     if (!employee) return;
-    const scheduleRequestId = scheduleRequestIdOf(request);
-    const query = manager
-      .getRepository(AttendanceRecordEntity)
-      .createQueryBuilder()
-      .delete()
-      .where('employee_id = :employee', { employee })
-      .andWhere("source = 'schedule'")
-      .andWhere(
-        scheduleRequestId
-          ? 'schedule_request_id = :scheduleRequestId'
-          : 'schedule_request_id IS NULL',
-        { scheduleRequestId },
-      )
-      .andWhere('date >= :start AND date < :end', range);
-    if (keepDates.length > 0) {
-      query.andWhere('date NOT IN (:...keepDates)', { keepDates });
-    }
-    await query.execute();
+    await manager.getRepository(AttendanceRecordEntity).delete({
+      employeeId: employee,
+      source: 'schedule',
+      scheduleRequestId: scheduleRequestIdOf(request) ?? IsNull(),
+      date: And(
+        MoreThanOrEqual(range.start),
+        LessThan(range.end),
+        ...(keepDates.length > 0 ? [Not(In(keepDates))] : []),
+      ),
+    });
   }
 
   /** Xóa toàn bộ chấm công do đơn này sinh ra (khi xóa đơn). */
@@ -229,18 +226,13 @@ export class AttendanceRecordRepository {
   ): Promise<AttendanceRecordRow[]> {
     const employee = asObjectId(employeeId);
     if (!employee) return [];
-    const records = await inRange(
-      this.dataSource
-        .getRepository(AttendanceRecordEntity)
-        .createQueryBuilder('record')
-        .where('record.employee_id = :employee', { employee }),
-      range,
-    )
-      .orderBy('record.date', 'DESC')
-      .addOrderBy('record.created_at')
-      .addOrderBy('record.id')
-      .limit(100)
-      .getMany();
+    const records = await this.dataSource
+      .getRepository(AttendanceRecordEntity)
+      .find({
+        where: { employeeId: employee, date: inRange(range) },
+        order: { date: 'DESC', createdAt: 'ASC', id: 'ASC' },
+        take: 100,
+      });
     return records.map(toRow);
   }
 
@@ -259,19 +251,14 @@ export class AttendanceRecordRepository {
     employeeId: string | undefined,
     range: DateRange,
   ): Promise<AttendanceRecordRow[]> {
-    const query = this.dataSource
+    const employee = employeeId ? asObjectId(employeeId) : undefined;
+    if (employee === null) return [];
+    const records = await this.dataSource
       .getRepository(AttendanceRecordEntity)
-      .createQueryBuilder('record');
-    if (employeeId) {
-      const employee = asObjectId(employeeId);
-      if (!employee) return [];
-      query.where('record.employee_id = :employee', { employee });
-    }
-    const records = await inRange(query, range)
-      .orderBy('record.date', 'DESC')
-      .addOrderBy('record.created_at')
-      .addOrderBy('record.id')
-      .getMany();
+      .find({
+        where: { employeeId: employee, date: inRange(range) },
+        order: { date: 'DESC', createdAt: 'ASC', id: 'ASC' },
+      });
     return records.map(toRow);
   }
 

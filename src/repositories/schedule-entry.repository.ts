@@ -1,5 +1,13 @@
 import { Injectable } from '@nestjs/common';
-import { DataSource, EntityManager, In, Not } from 'typeorm';
+import {
+  And,
+  DataSource,
+  EntityManager,
+  In,
+  LessThan,
+  MoreThanOrEqual,
+  Not,
+} from 'typeorm';
 
 import {
   ScheduleEntryEntity,
@@ -79,12 +87,13 @@ export class ScheduleEntryRepository {
     if (ids.length === 0) return [];
     const entries = await this.dataSource
       .getRepository(ScheduleEntryEntity)
-      .createQueryBuilder('entry')
-      .where('entry.request_id IN (:...ids)', { ids })
-      .andWhere('entry.date >= :start AND entry.date < :end', { start, end })
-      .orderBy('entry.date')
-      .addOrderBy('entry.id')
-      .getMany();
+      .find({
+        where: {
+          requestId: In(ids),
+          date: And(MoreThanOrEqual(start), LessThan(end)),
+        },
+        order: { date: 'ASC', id: 'ASC' },
+      });
     return entries.map(toRow);
   }
 
