@@ -11,8 +11,6 @@ Workschedule dùng **PostgreSQL riêng** (container `workschedule-postgres`, đ�
 - Báo cáo heatmap và tổng hợp tháng là phép gom nhóm, SQL làm trực tiếp.
 - Đặt cùng máy với ứng dụng nên mỗi câu lệnh chỉ tốn vài phần nghìn giây. Với MongoDB Atlas ở xa (ping khoảng 202 ms), một lần duyệt hay đăng ký tốn khoảng 6 lần đi về, tức hơn một giây chỉ ở phần DB.
 
-Chi tiết và so sánh với các service khác: [docs/DATA_STORES.md](../docs/DATA_STORES.md).
-
 Truy cập qua TypeORM: entity trong `src/database/entities/`, migration trong `src/database/migrations/` tự chạy khi service khởi động (bảng `workschedule_migrations`; tắt bằng `WORKSCHEDULE_DB_RUN_MIGRATIONS=false`). Migration đã phát hành không bao giờ được sửa; thay đổi schema là thêm một migration mới. Mọi truy vấn nằm trong `src/repositories/`; service và controller không biết SQL.
 
 API trả về giữ nguyên hình dạng JSON cũ (`_id` là chuỗi 24 ký tự hex, `createdAt`, `updatedAt`, `__v`, trường chưa có giá trị bị bỏ khỏi object) nên Gateway và frontend không phải đổi. `__v` tăng mỗi lần quản lý sửa hoặc duyệt đơn.
