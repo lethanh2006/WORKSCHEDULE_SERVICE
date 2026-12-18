@@ -108,9 +108,7 @@ describe('ScheduleReviewService - thay thế lịch', () => {
       jest.fn().mockRejectedValue(new Error('db error')),
     );
 
-    await expect(service.update(requestId, dto)).rejects.toMatchObject({
-      status: 500,
-    });
+    await expect(service.update(requestId, dto)).rejects.toThrow('db error');
   });
 });
 
@@ -196,7 +194,7 @@ describe('ScheduleReviewService - duyệt lịch và đồng bộ chấm công',
     requests.findById.mockResolvedValue({ _id: requestId, status: 'rejected' });
 
     await expect(service.approve(requestId, admin)).rejects.toMatchObject({
-      status: 400,
+      code: 'SCHEDULE_NOT_PENDING',
     });
     expect(requests.approve).not.toHaveBeenCalled();
     expect(attendance.creditRemoteDays).not.toHaveBeenCalled();
@@ -212,9 +210,7 @@ describe('ScheduleReviewService - duyệt lịch và đồng bộ chấm công',
       creditRemoteDays,
     });
 
-    await expect(service.approve(requestId, admin)).rejects.toMatchObject({
-      status: 500,
-    });
+    await expect(service.approve(requestId, admin)).rejects.toThrow('db error');
     await expect(service.approve(requestId, admin)).resolves.toMatchObject({
       success: true,
     });

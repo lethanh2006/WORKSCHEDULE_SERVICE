@@ -1,9 +1,6 @@
-import {
-  BadRequestException,
-  Injectable,
-  InternalServerErrorException,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
+import { AppException } from '../../common/errors/app.exception';
 import { type AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import {
   endOfVietnamMonth,
@@ -35,10 +32,7 @@ export class PolicyService {
       : current.registration_end;
 
     if (registrationStart >= registrationEnd) {
-      throw new BadRequestException({
-        success: false,
-        message: 'Thời gian kết thúc đăng ký phải sau thời gian bắt đầu.',
-      });
+      throw new AppException('POLICY_RANGE_INVALID');
     }
 
     const lockingOnly =
@@ -52,11 +46,7 @@ export class PolicyService {
           registration_end: registrationEnd,
         })
       ) {
-        throw new BadRequestException({
-          success: false,
-          message:
-            'Mỗi đợt đăng ký chỉ được nằm trong một tháng theo giờ Việt Nam.',
-        });
+        throw new AppException('POLICY_SPANS_MONTHS');
       }
       if (
         (dto.registration_start &&
@@ -65,10 +55,7 @@ export class PolicyService {
           vietnamDateKey(registrationEnd) < vietnamDateKey()) ||
         (dto.locked === false && registrationEnd < new Date())
       ) {
-        throw new BadRequestException({
-          success: false,
-          message: 'Không thể mở đợt đăng ký vào ngày đã qua.',
-        });
+        throw new AppException('POLICY_IN_PAST');
       }
     }
 
@@ -78,12 +65,8 @@ export class PolicyService {
       locked: typeof dto.locked === 'boolean' ? dto.locked : current.locked,
       updated_by: user._id,
     });
-    if (!policy) {
-      throw new InternalServerErrorException({
-        success: false,
-        message: 'Không thể cập nhật chính sách làm việc.',
-      });
-    }
+    // Bản ghi chính sách duy nhất vừa đọc xong đã biến mất: lỗi dữ liệu, không phải lỗi client.
+    if (!policy) throw new Error('Không thể cập nhật chính sách làm việc');
     return { success: true, data: this.serializePolicy(policy) };
   }
 
@@ -96,12 +79,7 @@ export class PolicyService {
       now,
       endOfVietnamMonth(now),
     );
-    if (!created) {
-      throw new InternalServerErrorException({
-        success: false,
-        message: 'Không thể khởi tạo chính sách làm việc.',
-      });
-    }
+    if (!created) throw new Error('Không thể khởi tạo chính sách làm việc');
     return created;
   }
 

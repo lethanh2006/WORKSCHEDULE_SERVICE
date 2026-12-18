@@ -1,11 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import {
-  BadRequestException,
-  HttpException,
-  HttpStatus,
-  Injectable,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
+import { AppException } from '../../common/errors/app.exception';
 import { type AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import {
   AttendanceRecordRepository,
@@ -34,131 +30,82 @@ export class AttendanceService {
   ) {}
 
   async generateQrToken() {
-    try {
-      const now = new Date();
-      const token = await this.qrTokens.issue(
-        randomBytes(32).toString('hex'),
-        this.vietnamDate(now),
-        new Date(now.getTime() + 30_000),
-      );
-      return { success: true, data: token };
-    } catch {
-      this.fail('Lỗi hệ thống');
-    }
+    const now = new Date();
+    const token = await this.qrTokens.issue(
+      randomBytes(32).toString('hex'),
+      this.vietnamDate(now),
+      new Date(now.getTime() + 30_000),
+    );
+    return { success: true, data: token };
   }
 
   async scan(dto: ScanAttendanceDto, user: AuthenticatedUser) {
-    try {
-      const userId = user._id;
-      const now = new Date();
-      const today = this.vietnamDate(now);
-      const candidate = await this.qrTokens.findValid(dto.token, today, now);
-      if (!candidate) {
-        throw new BadRequestException({
-          success: false,
-          message: 'Mã QR không hợp lệ hoặc hết hạn',
-        });
-      }
+    const userId = user._id;
+    const now = new Date();
+    const today = this.vietnamDate(now);
+    const candidate = await this.qrTokens.findValid(dto.token, today, now);
+    if (!candidate) throw new AppException('QR_TOKEN_INVALID');
 
-      const office = await this.entries.findOfficeEntry(
-        await this.requests.approvedIdsOf(userId),
+    const office = await this.entries.findOfficeEntry(
+      await this.requests.approvedIdsOf(userId),
+      today,
+    );
+    if (!office) throw new AppException('ATTENDANCE_NO_OFFICE_SCHEDULE');
+
+    let record = await this.attendanceRecords.findQrRecord(userId, today);
+    if (record?.check_out_at) {
+      throw new AppException('ATTENDANCE_ALREADY_CHECKED_OUT');
+    }
+    if (this.hasUsedToken(record, candidate._id)) {
+      throw new AppException('QR_TOKEN_USED');
+    }
+
+    const scannedAt = new Date();
+    if (!record) {
+      record = await this.attendanceRecords.checkIn(
+        userId,
         today,
-      );
-      if (!office) {
-        throw new BadRequestException({
-          success: false,
-          message:
-            'Bạn không có lịch làm việc tại văn phòng được duyệt cho ngày hôm nay',
-        });
-      }
-
-      let record = await this.attendanceRecords.findQrRecord(userId, today);
-      if (record?.check_out_at) {
-        throw new BadRequestException({
-          success: false,
-          message: 'Bạn đã check-out hôm nay rồi',
-        });
-      }
-
-      if (this.hasUsedToken(record, candidate._id)) {
-        throw new BadRequestException({
-          success: false,
-          message: 'Bạn đã sử dụng mã QR này để chấm công',
-        });
-      }
-
-      const scannedAt = new Date();
-      if (!record) {
-        record = await this.attendanceRecords.checkIn(
-          userId,
-          today,
-          candidate._id,
-          scannedAt,
-        );
-        if (!record) {
-          throw new BadRequestException({
-            success: false,
-            message: 'Bạn đã check-in hoặc đã sử dụng mã QR này',
-          });
-        }
-        return { success: true, message: 'Check-in thành công', data: record };
-      }
-
-      const checkedOut = await this.attendanceRecords.checkOut(
-        record._id,
         candidate._id,
         scannedAt,
       );
-      if (!checkedOut) {
-        throw new BadRequestException({
-          success: false,
-          message: 'Trạng thái chấm công đã thay đổi, vui lòng thử lại',
-        });
-      }
-      return {
-        success: true,
-        message: 'Check-out thành công',
-        data: checkedOut,
-      };
-    } catch (error) {
-      if (error instanceof HttpException) throw error;
-      this.fail('Lỗi hệ thống');
+      if (!record) throw new AppException('ATTENDANCE_ALREADY_CHECKED_IN');
+      return { success: true, message: 'Check-in thành công', data: record };
     }
+
+    const checkedOut = await this.attendanceRecords.checkOut(
+      record._id,
+      candidate._id,
+      scannedAt,
+    );
+    if (!checkedOut) throw new AppException('ATTENDANCE_CHANGED');
+    return {
+      success: true,
+      message: 'Check-out thành công',
+      data: checkedOut,
+    };
   }
 
   async getMine(query: Record<string, string>, user: AuthenticatedUser) {
-    try {
-      const data = await this.attendanceRecords.listMine(
-        user._id,
-        dateRange(query),
-      );
-      return { success: true, count: data.length, data };
-    } catch {
-      this.fail('Lỗi hệ thống');
-    }
+    const data = await this.attendanceRecords.listMine(
+      user._id,
+      dateRange(query),
+    );
+    return { success: true, count: data.length, data };
   }
 
   async getToday() {
-    try {
-      const data = await this.attendanceRecords.listCheckedIn(
-        this.vietnamDate(new Date()),
-      );
-      return { success: true, count: data.length, data };
-    } catch {
-      this.fail('Lỗi hệ thống');
-    }
+    const data = await this.attendanceRecords.listCheckedIn(
+      this.vietnamDate(new Date()),
+    );
+    return { success: true, count: data.length, data };
   }
 
   async getReport(query: Record<string, string>) {
-    try {
-      const data = await this.attendanceRecords.listReport(
-        query.employee_id || undefined,
-        dateRange(query),
-      );
-      return { success: true, count: data.length, data };
-    } catch {
-      this.fail('Lỗi hệ thống');
-    }
+    const data = await this.attendanceRecords.listReport(
+      query.employee_id || undefined,
+      dateRange(query),
+    );
+    return { success: true, count: data.length, data };
   }
 
   private vietnamDate(now: Date): Date {
@@ -182,13 +129,6 @@ export class AttendanceService {
     const expected = String(tokenId);
     return [record.check_in_token_id, record.check_out_token_id].some(
       (usedTokenId) => usedTokenId && String(usedTokenId) === expected,
-    );
-  }
-
-  private fail(message: string): never {
-    throw new HttpException(
-      { success: false, message },
-      HttpStatus.INTERNAL_SERVER_ERROR,
     );
   }
 }

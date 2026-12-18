@@ -1,5 +1,3 @@
-import { BadRequestException } from '@nestjs/common';
-
 import {
   endOfVietnamMonth,
   policyScheduleMonth,
@@ -48,7 +46,7 @@ describe('Đợt đăng ký chỉ trong một tháng', () => {
         },
         admin,
       ),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toMatchObject({ code: 'POLICY_SPANS_MONTHS' });
     expect(policies.update).not.toHaveBeenCalled();
   });
 
@@ -76,7 +74,7 @@ describe('Đợt đăng ký chỉ trong một tháng', () => {
         { registration_start: '2026-10-28T23:59:59+07:00', locked: false },
         admin,
       ),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toMatchObject({ code: 'POLICY_IN_PAST' });
     expect(policies.update).not.toHaveBeenCalled();
   });
 

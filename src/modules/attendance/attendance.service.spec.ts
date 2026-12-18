@@ -70,7 +70,7 @@ describe('AttendanceService - QR dùng chung theo từng nhân viên', () => {
 
     await expect(
       service.scan({ token: 'valid-token' }, user),
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ code: 'ATTENDANCE_NO_OFFICE_SCHEDULE' });
     expect(tokens.findValid).toHaveBeenCalledTimes(1);
     expect(attendance.findQrRecord).not.toHaveBeenCalled();
   });
@@ -82,7 +82,7 @@ describe('AttendanceService - QR dùng chung theo từng nhân viên', () => {
 
     await expect(
       service.scan({ token: 'valid-token' }, user),
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ code: 'ATTENDANCE_ALREADY_CHECKED_OUT' });
     expect(tokens.findValid).toHaveBeenCalledTimes(1);
     expect(attendance.checkIn).not.toHaveBeenCalled();
     expect(attendance.checkOut).not.toHaveBeenCalled();
@@ -178,7 +178,7 @@ describe('AttendanceService - QR dùng chung theo từng nhân viên', () => {
 
     await expect(
       service.scan({ token: 'valid-token' }, user),
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ code: 'QR_TOKEN_USED' });
     expect(attendance.checkOut).not.toHaveBeenCalled();
   });
 
@@ -187,9 +187,9 @@ describe('AttendanceService - QR dùng chung theo từng nhân viên', () => {
       writeError: new Error('db error'),
     });
 
-    await expect(
-      service.scan({ token: 'valid-token' }, user),
-    ).rejects.toMatchObject({ status: 500 });
+    await expect(service.scan({ token: 'valid-token' }, user)).rejects.toThrow(
+      'db error',
+    );
     await expect(service.scan({ token: 'valid-token' }, user)).resolves.toEqual(
       expect.objectContaining({ success: true }),
     );
@@ -204,7 +204,7 @@ describe('AttendanceService - QR dùng chung theo từng nhân viên', () => {
 
     await expect(
       service.scan({ token: 'valid-token' }, user),
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ code: 'ATTENDANCE_ALREADY_CHECKED_IN' });
     expect(attendance.checkIn).toHaveBeenCalledTimes(1);
   });
 });

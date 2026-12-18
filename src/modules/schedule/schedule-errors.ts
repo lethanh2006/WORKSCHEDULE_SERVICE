@@ -1,4 +1,4 @@
-import { BadRequestException, HttpException, HttpStatus } from '@nestjs/common';
+import { AppException } from '../../common/errors/app.exception';
 
 /** PostgreSQL báo vi phạm ràng buộc unique bằng mã 23505. */
 function isUniqueViolation(error: unknown): boolean {
@@ -11,19 +11,10 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 /**
- * Giữ nguyên lỗi HTTP; trùng lịch tháng (vi phạm unique) thành 400; còn lại thành
- * 500 kèm `message`.
+ * Hai lượt đăng ký cùng tháng chạy song song đều qua bước kiểm tra; unique (nhân viên, tháng)
+ * chặn lượt sau. Lỗi đó thành SCHEDULE_MONTH_EXISTS, lỗi khác giữ nguyên.
  */
-export function rethrowOrFail(error: unknown, message: string): never {
-  if (error instanceof HttpException) throw error;
-  if (isUniqueViolation(error)) {
-    throw new BadRequestException({
-      success: false,
-      message: 'Bạn đã có đăng ký trong tháng này. Vui lòng tải lại lịch.',
-    });
-  }
-  throw new HttpException(
-    { success: false, message },
-    HttpStatus.INTERNAL_SERVER_ERROR,
-  );
+export function rethrowMonthConflict(error: unknown): never {
+  if (isUniqueViolation(error)) throw new AppException('SCHEDULE_MONTH_EXISTS');
+  throw error;
 }

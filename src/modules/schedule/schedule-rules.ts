@@ -1,5 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
-
+import { AppException } from '../../common/errors/app.exception';
 import {
   policyScheduleMonth,
   vietnamDateKey,
@@ -29,17 +28,11 @@ export function assertRegistrationOpen(
     now < policy.registration_start ||
     now > policy.registration_end
   ) {
-    throw new BadRequestException({
-      success: false,
-      message: 'Ngoài khoảng thời gian đăng ký lịch làm việc',
-    });
+    throw new AppException('REGISTRATION_CLOSED');
   }
 
   if (policyScheduleMonth(policy) !== month) {
-    throw new BadRequestException({
-      success: false,
-      message: 'Chỉ được đăng ký trong tháng của đợt đăng ký đang mở.',
-    });
+    throw new AppException('REGISTRATION_MONTH_MISMATCH');
   }
 }
 
@@ -68,10 +61,7 @@ export function assertPastEntriesUnchanged(
       (before.period ?? 'full_day') !== after.period ||
       (before.note ?? '').trim() !== (after.note ?? '')
     ) {
-      throw new BadRequestException({
-        success: false,
-        message: `Không được thêm, sửa hoặc xóa lịch của ngày đã qua (${date}).`,
-      });
+      throw new AppException('SCHEDULE_PAST_DAY_LOCKED', { date });
     }
   }
 }

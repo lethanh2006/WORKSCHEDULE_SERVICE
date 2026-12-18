@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 
+import { AppException } from '../../common/errors/app.exception';
 import { vietnamDateKey } from '../../common/utils/schedule-month';
 import { ScheduleEntryRepository } from '../../repositories/schedule-entry.repository';
 import { ScheduleRequestRepository } from '../../repositories/schedule-request.repository';
@@ -51,11 +52,6 @@ export class ScheduleEntryStore {
       replacement.map((entry) => entry.date),
       manager,
     );
-    if (overlap)
-      throw new BadRequestException({
-        success: false,
-        message:
-          'Có ngày đã được đăng ký trong lịch tuần cũ. Vui lòng bỏ ngày trùng trước khi gửi lịch tháng.',
-      });
+    if (overlap) throw new AppException('SCHEDULE_LEGACY_OVERLAP');
   }
 }

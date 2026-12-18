@@ -117,7 +117,8 @@ async function main() {
   const dates=[...new Set([today,lastDay])];
   const created = await call('POST','/schedule/requests',users[1],{month,entries:dates.map(date=>entry(date,'remote','morning'))},201);
   const id=created.data._id;
-  await call('POST','/schedule/requests',users[1],{month,entries:[entry()]},400);
+  const duplicate=await call('POST','/schedule/requests',users[1],{month,entries:[entry()]},409);
+  assert.equal(duplicate.code,'SCHEDULE_MONTH_EXISTS');
   const list=await call('GET',`/schedule/all?month=${month}`,users[0],undefined,200);
   assert.equal(list.data.find(request=>request._id===id).entries.length,dates.length);
   // Workschedule chỉ trả employee_id; Gateway gắn tên từ User, email và vai trò từ Auth.

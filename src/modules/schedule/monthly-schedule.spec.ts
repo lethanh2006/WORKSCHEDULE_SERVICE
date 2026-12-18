@@ -1,5 +1,3 @@
-import { BadRequestException } from '@nestjs/common';
-
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import type { AttendanceRecordRepository } from '../../repositories/attendance-record.repository';
 import type { ScheduleEntryRepository } from '../../repositories/schedule-entry.repository';
@@ -120,14 +118,14 @@ describe('Lịch tháng - phạm vi và ngày Việt Nam', () => {
           { month: '2026-11', entries: [day('2026-11-01')] },
           { ...employee, role },
         ),
-      ).rejects.toBeInstanceOf(BadRequestException);
+      ).rejects.toMatchObject({ code: 'REGISTRATION_MONTH_MISMATCH' });
       policies.getActivePolicy.mockResolvedValue({ ...policy, locked: true });
       await expect(
         service.create(
           { month: '2026-10', entries: [day('2026-10-01')] },
           { ...employee, role },
         ),
-      ).rejects.toBeInstanceOf(BadRequestException);
+      ).rejects.toMatchObject({ code: 'REGISTRATION_CLOSED' });
       expect(entries.insertForRequest).not.toHaveBeenCalled();
     },
   );
@@ -140,7 +138,7 @@ describe('Lịch tháng - phạm vi và ngày Việt Nam', () => {
         { month: '2026-10', entries: [day('2026-10-01')] },
         employee,
       ),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toMatchObject({ code: 'SCHEDULE_MONTH_EXISTS' });
     expect(entries.insertForRequest).not.toHaveBeenCalled();
   });
 
@@ -153,7 +151,7 @@ describe('Lịch tháng - phạm vi và ngày Việt Nam', () => {
         { month: '2026-10', entries: [day('2026-10-01')] },
         employee,
       ),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toMatchObject({ code: 'SCHEDULE_LEGACY_OVERLAP' });
     expect(entries.insertForRequest).not.toHaveBeenCalled();
   });
 
@@ -165,7 +163,7 @@ describe('Lịch tháng - phạm vi và ngày Việt Nam', () => {
         { month: '2026-10', entries: [day('2026-10-01')] },
         employee,
       ),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toMatchObject({ code: 'SCHEDULE_PAST_DAY_LOCKED' });
     expect(entries.insertForRequest).not.toHaveBeenCalled();
     await expect(
       service.create(
@@ -188,7 +186,7 @@ describe('Lịch tháng - phạm vi và ngày Việt Nam', () => {
           : [{ ...day('2026-10-04'), note: 'Thay đổi' }, day('2026-10-05')];
       await expect(
         review.update('monthly-id', { entries: replacement }),
-      ).rejects.toBeInstanceOf(BadRequestException);
+      ).rejects.toMatchObject({ code: 'SCHEDULE_PAST_DAY_LOCKED' });
       expect(entries.replace).not.toHaveBeenCalled();
     },
   );
@@ -215,9 +213,9 @@ describe('Lịch tháng - phạm vi và ngày Việt Nam', () => {
   it('không xóa cả yêu cầu khi có ngày quá khứ', async () => {
     jest.setSystemTime(new Date('2026-10-05T03:00:00Z'));
     const { review, entries, requests } = harness([day('2026-10-04')]);
-    await expect(review.remove('monthly-id')).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
+    await expect(review.remove('monthly-id')).rejects.toMatchObject({
+      code: 'SCHEDULE_PAST_DAY_LOCKED',
+    });
     expect(entries.deleteByRequest).not.toHaveBeenCalled();
     expect(requests.remove).not.toHaveBeenCalled();
   });

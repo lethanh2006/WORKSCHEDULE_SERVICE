@@ -1,12 +1,6 @@
-import {
-  BadRequestException,
-  ConflictException,
-  HttpException,
-  HttpStatus,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
+import { AppException } from '../../common/errors/app.exception';
 import { type AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { WorkRequestRepository } from '../../repositories/work-request.repository';
 import {
@@ -20,154 +14,106 @@ export class WorkRequestService {
   constructor(private readonly requests: WorkRequestRepository) {}
 
   async create(dto: CreateWorkRequestDto, user: AuthenticatedUser) {
-    try {
-      const normalized = normalizeWorkRequest(
-        dto as unknown as Record<string, unknown>,
-      );
-      if (!normalized.data) {
-        throw new BadRequestException({
-          success: false,
-          message: normalized.message,
-        });
-      }
-      const employeeId = user._id;
-      const duplicate = await this.requests.findActiveDuplicate(
-        employeeId,
-        normalized.data.type,
-        normalized.data.start_at,
-      );
-      if (duplicate) {
-        throw new ConflictException({
-          success: false,
-          message: 'Bạn đã có một đơn cùng loại vào thời gian này.',
-        });
-      }
-      const request = await this.requests.create(employeeId, normalized.data);
-      return { success: true, data: request };
-    } catch (error) {
-      this.rethrowOrFail(error, 'Không thể tạo đơn.');
+    const normalized = normalizeWorkRequest(
+      dto as unknown as Record<string, unknown>,
+    );
+    if (!normalized.data) {
+      throw new AppException('WORK_REQUEST_INVALID', {
+        reason: normalized.message ?? '',
+      });
     }
+    const employeeId = user._id;
+    const duplicate = await this.requests.findActiveDuplicate(
+      employeeId,
+      normalized.data.type,
+      normalized.data.start_at,
+    );
+    if (duplicate) throw new AppException('WORK_REQUEST_DUPLICATE');
+    const request = await this.requests.create(employeeId, normalized.data);
+    return { success: true, data: request };
   }
 
   async getMine(query: Record<string, string>, user: AuthenticatedUser) {
-    try {
-      const startAt = this.monthRange(query.month);
-      if (query.month && !startAt) {
-        throw new BadRequestException({
-          success: false,
-          message: 'Tháng cần xem phải có định dạng YYYY-MM.',
-        });
-      }
-      const data = await this.requests.listMine({
-        employeeId: user._id,
-        ...(startAt ? { startAt } : {}),
-        ...(query.type && query.type !== 'all' ? { type: query.type } : {}),
-        ...(query.status && query.status !== 'all'
-          ? { status: query.status }
-          : {}),
-      });
-      return { success: true, count: data.length, data };
-    } catch (error) {
-      this.rethrowOrFail(error, 'Không thể tải lịch sử đơn.');
+    const startAt = this.monthRange(query.month);
+    if (query.month && !startAt) {
+      throw new AppException('MONTH_FORMAT_INVALID');
     }
+    const data = await this.requests.listMine({
+      employeeId: user._id,
+      ...(startAt ? { startAt } : {}),
+      ...(query.type && query.type !== 'all' ? { type: query.type } : {}),
+      ...(query.status && query.status !== 'all'
+        ? { status: query.status }
+        : {}),
+    });
+    return { success: true, count: data.length, data };
   }
 
   async stats(monthValue: string, user: AuthenticatedUser) {
-    try {
-      const startAt = this.monthRange(monthValue);
-      if (monthValue && !startAt) {
-        throw new BadRequestException({
-          success: false,
-          message: 'Tháng cần xem phải có định dạng YYYY-MM.',
-        });
-      }
-      const rows = await this.requests.listForStats({
-        employeeId: user._id,
-        ...(startAt ? { startAt } : {}),
-      });
-      const byType: Record<string, number> = {};
-      const approvedByType: Record<string, number> = {};
-      const byStatus: Record<string, number> = {};
-      let overtime = 0;
-      rows.forEach((row) => {
-        byType[row.type] = (byType[row.type] ?? 0) + 1;
-        byStatus[row.status] = (byStatus[row.status] ?? 0) + 1;
-        if (row.status === 'approved') {
-          approvedByType[row.type] = (approvedByType[row.type] ?? 0) + 1;
-        }
-        if (
-          row.type === 'overtime' &&
-          row.status === 'approved' &&
-          row.end_at
-        ) {
-          overtime +=
-            (new Date(row.end_at).getTime() -
-              new Date(row.start_at).getTime()) /
-            3_600_000;
-        }
-      });
-      return {
-        success: true,
-        data: {
-          total: rows.length,
-          pending: byStatus.pending ?? 0,
-          approved: byStatus.approved ?? 0,
-          rejected: byStatus.rejected ?? 0,
-          cancelled: byStatus.cancelled ?? 0,
-          approved_overtime_hours: Math.round(overtime * 10) / 10,
-          by_type: byType,
-          approved_by_type: approvedByType,
-        },
-      };
-    } catch (error) {
-      this.rethrowOrFail(error, 'Không thể tải thống kê đơn.');
+    const startAt = this.monthRange(monthValue);
+    if (monthValue && !startAt) {
+      throw new AppException('MONTH_FORMAT_INVALID');
     }
+    const rows = await this.requests.listForStats({
+      employeeId: user._id,
+      ...(startAt ? { startAt } : {}),
+    });
+    const byType: Record<string, number> = {};
+    const approvedByType: Record<string, number> = {};
+    const byStatus: Record<string, number> = {};
+    let overtime = 0;
+    rows.forEach((row) => {
+      byType[row.type] = (byType[row.type] ?? 0) + 1;
+      byStatus[row.status] = (byStatus[row.status] ?? 0) + 1;
+      if (row.status === 'approved') {
+        approvedByType[row.type] = (approvedByType[row.type] ?? 0) + 1;
+      }
+      if (row.type === 'overtime' && row.status === 'approved' && row.end_at) {
+        overtime +=
+          (new Date(row.end_at).getTime() - new Date(row.start_at).getTime()) /
+          3_600_000;
+      }
+    });
+    return {
+      success: true,
+      data: {
+        total: rows.length,
+        pending: byStatus.pending ?? 0,
+        approved: byStatus.approved ?? 0,
+        rejected: byStatus.rejected ?? 0,
+        cancelled: byStatus.cancelled ?? 0,
+        approved_overtime_hours: Math.round(overtime * 10) / 10,
+        by_type: byType,
+        approved_by_type: approvedByType,
+      },
+    };
   }
 
   async cancel(id: string, user: AuthenticatedUser) {
-    try {
-      const request = await this.requests.findOwned(id, user._id);
-      if (!request) {
-        throw new NotFoundException({
-          success: false,
-          message: 'Không tìm thấy đơn.',
-        });
-      }
-      if (request.status !== 'pending') {
-        throw new BadRequestException({
-          success: false,
-          message: 'Chỉ có thể hủy đơn đang chờ duyệt.',
-        });
-      }
-      const cancelled = await this.requests.resolvePending(id, {
-        status: 'cancelled',
-      });
-      if (!cancelled) {
-        throw new BadRequestException({
-          success: false,
-          message: 'Chỉ có thể hủy đơn đang chờ duyệt.',
-        });
-      }
-      return { success: true, data: cancelled };
-    } catch (error) {
-      this.rethrowOrFail(error, 'Không thể hủy đơn.');
+    const request = await this.requests.findOwned(id, user._id);
+    if (!request) throw new AppException('WORK_REQUEST_NOT_FOUND');
+    if (request.status !== 'pending') {
+      throw new AppException('WORK_REQUEST_NOT_CANCELLABLE');
     }
+    const cancelled = await this.requests.resolvePending(id, {
+      status: 'cancelled',
+    });
+    if (!cancelled) {
+      throw new AppException('WORK_REQUEST_NOT_CANCELLABLE');
+    }
+    return { success: true, data: cancelled };
   }
 
   async getAdmin(query: Record<string, string>) {
-    try {
-      const startAt = this.monthRange(query.month);
-      const data = await this.requests.listForAdmin({
-        ...(startAt ? { startAt } : {}),
-        ...(query.type && query.type !== 'all' ? { type: query.type } : {}),
-        ...(query.status && query.status !== 'all'
-          ? { status: query.status }
-          : {}),
-      });
-      return { success: true, count: data.length, data };
-    } catch (error) {
-      this.rethrowOrFail(error, 'Không thể tải danh sách đơn.');
-    }
+    const startAt = this.monthRange(query.month);
+    const data = await this.requests.listForAdmin({
+      ...(startAt ? { startAt } : {}),
+      ...(query.type && query.type !== 'all' ? { type: query.type } : {}),
+      ...(query.status && query.status !== 'all'
+        ? { status: query.status }
+        : {}),
+    });
+    return { success: true, count: data.length, data };
   }
 
   approve(id: string, user: AuthenticatedUser) {
@@ -184,41 +130,23 @@ export class WorkRequestService {
     user: AuthenticatedUser,
     status: 'approved' | 'rejected',
   ) {
-    try {
-      const request = await this.requests.findById(id);
-      if (!request || request.status !== 'pending') {
-        throw new BadRequestException({
-          success: false,
-          message: 'Đơn không tồn tại hoặc đã được xử lý.',
-        });
-      }
-      const reason = dto?.reason?.trim() ?? '';
-      if (status === 'rejected' && !reason) {
-        throw new BadRequestException({
-          success: false,
-          message: 'Vui lòng nhập lý do từ chối.',
-        });
-      }
-      const reviewed = await this.requests.resolvePending(id, {
-        status,
-        reviewedBy: user._id,
-        rejectReason: status === 'rejected' ? reason : undefined,
-      });
-      if (!reviewed) {
-        throw new BadRequestException({
-          success: false,
-          message: 'Đơn không tồn tại hoặc đã được xử lý.',
-        });
-      }
-      return { success: true, data: reviewed };
-    } catch (error) {
-      this.rethrowOrFail(
-        error,
-        status === 'approved'
-          ? 'Không thể duyệt đơn.'
-          : 'Không thể từ chối đơn.',
-      );
+    const request = await this.requests.findById(id);
+    if (!request || request.status !== 'pending') {
+      throw new AppException('WORK_REQUEST_NOT_PENDING');
     }
+    const reason = dto?.reason?.trim() ?? '';
+    if (status === 'rejected' && !reason) {
+      throw new AppException('WORK_REQUEST_REASON_REQUIRED');
+    }
+    const reviewed = await this.requests.resolvePending(id, {
+      status,
+      reviewedBy: user._id,
+      rejectReason: status === 'rejected' ? reason : undefined,
+    });
+    if (!reviewed) {
+      throw new AppException('WORK_REQUEST_NOT_PENDING');
+    }
+    return { success: true, data: reviewed };
   }
 
   private monthRange(value: unknown) {
@@ -231,13 +159,5 @@ export class WorkRequestService {
       from: new Date(Date.UTC(year, month, 1)),
       to: new Date(Date.UTC(year, month + 1, 1)),
     };
-  }
-
-  private rethrowOrFail(error: unknown, message: string): never {
-    if (error instanceof HttpException) throw error;
-    throw new HttpException(
-      { success: false, message },
-      HttpStatus.INTERNAL_SERVER_ERROR,
-    );
   }
 }

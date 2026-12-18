@@ -163,7 +163,7 @@ describe('Lưu lịch và chấm công trong cùng transaction', () => {
     );
     await expect(
       service.resubmit(requestId, replacement, employee),
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ code: 'SCHEDULE_ALREADY_PROCESSED' });
     expect(entries.replace).toHaveBeenCalledTimes(1);
     expect(committed().entries).toEqual([original]);
     expect(committed().request.status).toBe('rejected');
@@ -175,9 +175,9 @@ describe('Lưu lịch và chấm công trong cùng transaction', () => {
       'pending',
       'attendance',
     );
-    await expect(review.approve(requestId, admin)).rejects.toMatchObject({
-      status: 500,
-    });
+    await expect(review.approve(requestId, admin)).rejects.toThrow(
+      'Mất kết nối khi lưu chấm công',
+    );
     expect(requests.approve).toHaveBeenCalledTimes(1);
     expect(committed().request.status).toBe('pending');
     expect(transactions.rollback).toHaveBeenCalledTimes(1);
@@ -188,9 +188,9 @@ describe('Lưu lịch và chấm công trong cùng transaction', () => {
       'approved',
       'attendance',
     );
-    await expect(review.update(requestId, replacement)).rejects.toMatchObject({
-      status: 500,
-    });
+    await expect(review.update(requestId, replacement)).rejects.toThrow(
+      'Mất kết nối khi lưu chấm công',
+    );
     expect(committed().entries).toEqual([original]);
     expect(committed().request.status).toBe('approved');
     expect(transactions.rollback).toHaveBeenCalledTimes(1);

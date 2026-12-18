@@ -1,5 +1,3 @@
-import { BadRequestException } from '@nestjs/common';
-
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { WORK_POLICY_SINGLETON_KEY } from '../../database/entities/work-policy.entity';
 import type {
@@ -73,7 +71,7 @@ describe('PolicyService', () => {
         },
         user,
       ),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toMatchObject({ code: 'POLICY_RANGE_INVALID' });
     expect(policies.update).not.toHaveBeenCalled();
   });
 

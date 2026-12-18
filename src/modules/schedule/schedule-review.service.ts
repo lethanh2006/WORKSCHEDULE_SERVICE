@@ -1,10 +1,7 @@
-import {
-  BadRequestException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 
+import { AppException } from '../../common/errors/app.exception';
 import { type AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import {
   scheduleMonthRange,
@@ -27,7 +24,6 @@ import {
   type NormalizedScheduleEntry,
   normalizeScheduleEntries,
 } from './schedule-entry-validator';
-import { rethrowOrFail } from './schedule-errors';
 import {
   editableRequestMonth,
   requestDateRange,
@@ -45,126 +41,86 @@ export class ScheduleReviewService {
   ) {}
 
   async getPending(query: Record<string, string>) {
-    try {
-      const data = await this.requests.listPending(requestPeriod(query));
-      return { success: true, count: data.length, data };
-    } catch (error) {
-      rethrowOrFail(error, 'Server Error');
-    }
+    const data = await this.requests.listPending(requestPeriod(query));
+    return { success: true, count: data.length, data };
   }
 
   async getAll(query: Record<string, string>) {
-    try {
-      // status lấy từ query; giá trị lạ chỉ khiến truy vấn không khớp dòng nào.
-      const rows = await this.requests.list(
-        requestPeriod(query),
-        query.status && query.status !== 'all' ? query.status : undefined,
-      );
-      const monthEntries = await this.entries.listByRequests(
-        rows.map((row) => row._id),
-      );
-      const entriesByRequest = groupEntriesByRequest(monthEntries);
-      const data = rows.map((request) => ({
-        ...request,
-        entries: entriesByRequest.get(String(request._id)) || [],
-      }));
-      return { success: true, count: data.length, data };
-    } catch (error) {
-      rethrowOrFail(error, 'Server Error');
-    }
+    // status lấy từ query; giá trị lạ chỉ khiến truy vấn không khớp dòng nào.
+    const rows = await this.requests.list(
+      requestPeriod(query),
+      query.status && query.status !== 'all' ? query.status : undefined,
+    );
+    const monthEntries = await this.entries.listByRequests(
+      rows.map((row) => row._id),
+    );
+    const entriesByRequest = groupEntriesByRequest(monthEntries);
+    const data = rows.map((request) => ({
+      ...request,
+      entries: entriesByRequest.get(String(request._id)) || [],
+    }));
+    return { success: true, count: data.length, data };
   }
 
   async getInfo(id: string) {
-    try {
-      const request = await this.requests.findById(id);
-      if (!request) {
-        throw new NotFoundException({
-          success: false,
-          message: 'Request not found',
-        });
-      }
-      const entries = await this.entries.findByRequest(id);
-      return { success: true, data: { ...request, entries } };
-    } catch (error) {
-      rethrowOrFail(error, 'Server Error');
-    }
+    const request = await this.requests.findById(id);
+    if (!request) throw new AppException('SCHEDULE_REQUEST_NOT_FOUND');
+    const entries = await this.entries.findByRequest(id);
+    return { success: true, data: { ...request, entries } };
   }
 
   async update(id: string, dto: UpdateScheduleEntriesDto) {
-    try {
-      return await this.requests.inTransaction(async (manager) => {
-        const request = await this.requests.findById(id, manager);
-        if (!request) {
-          throw new NotFoundException({ success: false, message: 'Not found' });
-        }
-        // Ghi vào request để tuần tự hoá việc sửa entry với duyệt/xoá.
-        await this.requests.touch(id, manager);
-        const month = editableRequestMonth(request);
-        const normalized = normalizeScheduleEntries(dto.entries, month);
-        if (!normalized.entries) {
-          throw new BadRequestException({
-            success: false,
-            message: normalized.message,
-          });
-        }
-        await this.scheduleEntryStore.assertPastUnchanged(
-          normalized.entries,
-          id,
-          manager,
-        );
-        await this.scheduleEntryStore.assertNoLegacyOverlap(
-          String(request.employee_id),
-          normalized.entries,
-          manager,
-        );
-        await this.scheduleEntryStore.replace(id, normalized.entries, manager);
-        if (request.status === 'approved') {
-          await this.syncScheduleAttendance(
-            request,
-            manager,
-            normalized.entries,
-          );
-        }
-        return { success: true, message: 'Updated successfully' };
-      });
-    } catch (error) {
-      rethrowOrFail(error, 'Server Error');
-    }
+    return this.requests.inTransaction(async (manager) => {
+      const request = await this.requests.findById(id, manager);
+      if (!request) throw new AppException('SCHEDULE_REQUEST_NOT_FOUND');
+      // Ghi vào request để tuần tự hoá việc sửa entry với duyệt/xoá.
+      await this.requests.touch(id, manager);
+      const month = editableRequestMonth(request);
+      const normalized = normalizeScheduleEntries(dto.entries, month);
+      if (!normalized.entries) {
+        throw new AppException('SCHEDULE_ENTRIES_INVALID', {
+          reason: normalized.message ?? '',
+        });
+      }
+      await this.scheduleEntryStore.assertPastUnchanged(
+        normalized.entries,
+        id,
+        manager,
+      );
+      await this.scheduleEntryStore.assertNoLegacyOverlap(
+        String(request.employee_id),
+        normalized.entries,
+        manager,
+      );
+      await this.scheduleEntryStore.replace(id, normalized.entries, manager);
+      if (request.status === 'approved') {
+        await this.syncScheduleAttendance(request, manager, normalized.entries);
+      }
+      return { success: true, message: 'Updated successfully' };
+    });
   }
 
   async remove(id: string) {
-    try {
-      return await this.requests.inTransaction(async (manager) => {
-        const request = await this.requests.findById(id, manager);
-        if (!request)
-          throw new NotFoundException({ success: false, message: 'Not found' });
-        editableRequestMonth(request);
-        await this.scheduleEntryStore.assertPastUnchanged([], id, manager);
-        await this.entries.deleteByRequest(id, manager);
-        if (request.status === 'approved') {
-          await this.attendanceRecords.dropAllScheduleRecords(request, manager);
-        }
-        await this.requests.remove(id, manager);
-        return { success: true, message: 'Deleted successfully' };
-      });
-    } catch (error) {
-      rethrowOrFail(error, 'Server Error');
-    }
+    return this.requests.inTransaction(async (manager) => {
+      const request = await this.requests.findById(id, manager);
+      if (!request) throw new AppException('SCHEDULE_REQUEST_NOT_FOUND');
+      editableRequestMonth(request);
+      await this.scheduleEntryStore.assertPastUnchanged([], id, manager);
+      await this.entries.deleteByRequest(id, manager);
+      if (request.status === 'approved') {
+        await this.attendanceRecords.dropAllScheduleRecords(request, manager);
+      }
+      await this.requests.remove(id, manager);
+      return { success: true, message: 'Deleted successfully' };
+    });
   }
 
   async approve(id: string, user: AuthenticatedUser) {
-    try {
-      const approved = await this.approveAndSyncAttendance(id, user._id);
-      if (!approved) {
-        throw new BadRequestException({
-          success: false,
-          message: 'Invalid or missing pending request',
-        });
-      }
-      return { success: true, message: 'Approved successfully' };
-    } catch (error) {
-      rethrowOrFail(error, 'Server Error');
+    const approved = await this.approveAndSyncAttendance(id, user._id);
+    if (!approved) {
+      throw new AppException('SCHEDULE_NOT_PENDING');
     }
+    return { success: true, message: 'Approved successfully' };
   }
 
   async reject(
@@ -172,60 +128,42 @@ export class ScheduleReviewService {
     dto: RejectScheduleRequestDto,
     user: AuthenticatedUser,
   ) {
-    try {
-      return await this.requests.inTransaction(async (manager) => {
-        const request = await this.requests.reject(
-          id,
-          user._id,
-          dto.reason,
-          manager,
-        );
-        if (!request) {
-          throw new BadRequestException({
-            success: false,
-            message: 'Invalid or missing pending request',
-          });
-        }
-        return { success: true, message: 'Rejected successfully' };
-      });
-    } catch (error) {
-      rethrowOrFail(error, 'Server Error');
-    }
+    return this.requests.inTransaction(async (manager) => {
+      const request = await this.requests.reject(
+        id,
+        user._id,
+        dto.reason,
+        manager,
+      );
+      if (!request) {
+        throw new AppException('SCHEDULE_NOT_PENDING');
+      }
+      return { success: true, message: 'Rejected successfully' };
+    });
   }
 
   async bulkApprove(dto: BulkApproveScheduleDto, user: AuthenticatedUser) {
-    try {
-      if (!Array.isArray(dto.ids) || dto.ids.length === 0) {
-        throw new BadRequestException({
-          success: false,
-          message: 'List ids is required',
-        });
-      }
-      const reviewer = user._id;
-      for (const id of dto.ids) {
-        await this.approveAndSyncAttendance(id, reviewer);
-      }
-      return { success: true, message: 'Bulk approval complete' };
-    } catch (error) {
-      rethrowOrFail(error, 'Server Error');
+    if (!Array.isArray(dto.ids) || dto.ids.length === 0) {
+      throw new AppException('SCHEDULE_IDS_REQUIRED');
     }
+    const reviewer = user._id;
+    for (const id of dto.ids) {
+      await this.approveAndSyncAttendance(id, reviewer);
+    }
+    return { success: true, message: 'Bulk approval complete' };
   }
 
   async heatmap(query: Record<string, string>) {
-    try {
-      const month =
-        query.month ?? (!query.week ? vietnamDateKey().slice(0, 7) : undefined);
-      const range = month ? scheduleMonthRange(month) : null;
-      const requestIds = await this.requests.approvedIds(
-        requestPeriod({ ...query, ...(month ? { month } : {}) }),
-      );
-      return {
-        success: true,
-        data: await this.entries.heatmap(requestIds, range),
-      };
-    } catch (error) {
-      rethrowOrFail(error, 'Server Error');
-    }
+    const month =
+      query.month ?? (!query.week ? vietnamDateKey().slice(0, 7) : undefined);
+    const range = month ? scheduleMonthRange(month) : null;
+    const requestIds = await this.requests.approvedIds(
+      requestPeriod({ ...query, ...(month ? { month } : {}) }),
+    );
+    return {
+      success: true,
+      data: await this.entries.heatmap(requestIds, range),
+    };
   }
 
   private async approveAndSyncAttendance(

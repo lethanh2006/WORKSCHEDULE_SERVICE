@@ -212,7 +212,7 @@ describe('ScheduleService - nhân viên gửi lại lịch bị từ chối', ()
 
     await expect(
       service.resubmit(requestId, dto, employee),
-    ).rejects.toMatchObject({ status: 404 });
+    ).rejects.toMatchObject({ code: 'SCHEDULE_REQUEST_NOT_FOUND' });
     expect(policies.getActivePolicy).not.toHaveBeenCalled();
     expect(entries.replace).not.toHaveBeenCalled();
     expect(requests.resubmit).not.toHaveBeenCalled();
@@ -231,7 +231,7 @@ describe('ScheduleService - nhân viên gửi lại lịch bị từ chối', ()
 
     await expect(
       service.resubmit(requestId, dto, employee),
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ code: 'SCHEDULE_NOT_REJECTED' });
     expect(entries.replace).not.toHaveBeenCalled();
     expect(requests.resubmit).not.toHaveBeenCalled();
   });
@@ -247,7 +247,7 @@ describe('ScheduleService - nhân viên gửi lại lịch bị từ chối', ()
 
     await expect(
       service.resubmit(requestId, dto, employee),
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ code: 'REGISTRATION_CLOSED' });
     expect(entries.replace).not.toHaveBeenCalled();
     expect(requests.resubmit).not.toHaveBeenCalled();
   });
@@ -265,7 +265,7 @@ describe('ScheduleService - nhân viên gửi lại lịch bị từ chối', ()
 
     await expect(
       service.resubmit(requestId, invalidDto, employee),
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ code: 'SCHEDULE_ENTRIES_INVALID' });
     expect(policies.getActivePolicy).not.toHaveBeenCalled();
     expect(entries.replace).not.toHaveBeenCalled();
     expect(requests.resubmit).not.toHaveBeenCalled();
@@ -276,6 +276,6 @@ describe('ScheduleService - nhân viên gửi lại lịch bị từ chối', ()
 
     await expect(
       service.resubmit(requestId, dto, employee),
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ code: 'SCHEDULE_ALREADY_PROCESSED' });
   });
 });

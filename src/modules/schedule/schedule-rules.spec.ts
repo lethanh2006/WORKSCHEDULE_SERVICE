@@ -1,5 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
-
+import { AppException } from '../../common/errors/app.exception';
 import {
   assertPastEntriesUnchanged,
   assertRegistrationOpen,
@@ -22,7 +21,7 @@ describe('assertRegistrationOpen', () => {
   it('từ chối khi policy đang khóa', () => {
     expect(() =>
       assertRegistrationOpen({ ...policy, locked: true }, '2026-10', inWindow),
-    ).toThrow(BadRequestException);
+    ).toThrow(new AppException('REGISTRATION_CLOSED'));
   });
 
   it('từ chối trước giờ mở và sau giờ đóng đăng ký', () => {

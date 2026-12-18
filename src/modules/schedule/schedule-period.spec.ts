@@ -1,5 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
-
+import { AppException } from '../../common/errors/app.exception';
 import {
   editableRequestMonth,
   remoteTimes,
@@ -39,7 +38,7 @@ describe('schedule period helpers', () => {
 
     it('rejects a month that is not YYYY-MM', () => {
       expect(() => requestPeriod({ month: '2026-13' })).toThrow(
-        BadRequestException,
+        new AppException('MONTH_FORMAT_INVALID'),
       );
     });
 
@@ -63,7 +62,9 @@ describe('schedule period helpers', () => {
     });
 
     it('refuses legacy weekly requests, which are read-only', () => {
-      expect(() => editableRequestMonth({})).toThrow(BadRequestException);
+      expect(() => editableRequestMonth({})).toThrow(
+        new AppException('SCHEDULE_LEGACY_READ_ONLY'),
+      );
     });
   });
 

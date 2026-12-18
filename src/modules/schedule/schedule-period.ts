@@ -1,5 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
-
+import { AppException } from '../../common/errors/app.exception';
 import { getWeekStartRange, parseIsoWeek } from '../../common/utils/date';
 import { scheduleMonthRange } from '../../common/utils/schedule-month';
 import { atVietnamTime } from '../../common/utils/vietnam-time';
@@ -32,11 +31,7 @@ export function remoteTimes(date: Date, period: WorkPeriod) {
 export function requestPeriod(query: Record<string, string>): RequestPeriod {
   if (query.month !== undefined) {
     const range = scheduleMonthRange(query.month);
-    if (!range)
-      throw new BadRequestException({
-        success: false,
-        message: 'Tháng cần xem phải có định dạng YYYY-MM.',
-      });
+    if (!range) throw new AppException('MONTH_FORMAT_INVALID');
     const legacyStart = new Date(range.start);
     legacyStart.setUTCDate(legacyStart.getUTCDate() - 6);
     return {
@@ -55,11 +50,7 @@ export function requestPeriod(query: Record<string, string>): RequestPeriod {
 /** Đơn theo tháng sửa được; đơn tuần cũ chỉ để xem. */
 export function editableRequestMonth(request: { month?: string }): string {
   if (!scheduleMonthRange(request.month)) {
-    throw new BadRequestException({
-      success: false,
-      message:
-        'Lịch tuần cũ chỉ dùng để xem. Hãy tạo đăng ký theo tháng cho các ngày mới.',
-    });
+    throw new AppException('SCHEDULE_LEGACY_READ_ONLY');
   }
   return request.month as string;
 }
