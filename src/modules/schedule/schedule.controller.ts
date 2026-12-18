@@ -16,7 +16,6 @@ import { Authenticated, Roles } from '../../common/decorators/access.decorator';
 import { SCHEDULE_MANAGERS } from '../../common/enums/role.enum';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import type { RequestWithContext } from '../../common/interfaces/request-context.interface';
-import { forwardedRequestContext } from '../../common/utils/request.util';
 import {
   BulkApproveScheduleDto,
   CreateScheduleRequestDto,
@@ -41,26 +40,14 @@ export class ScheduleController {
 
   @Get('schedule/pending')
   @Roles(...SCHEDULE_MANAGERS)
-  pending(
-    @Query() query: Record<string, string>,
-    @Req() request: RequestWithContext,
-  ) {
-    return this.scheduleReviewService.getPending(
-      query,
-      forwardedRequestContext(request),
-    );
+  pending(@Query() query: Record<string, string>) {
+    return this.scheduleReviewService.getPending(query);
   }
 
   @Get('schedule/all')
   @Roles(...SCHEDULE_MANAGERS)
-  all(
-    @Query() query: Record<string, string>,
-    @Req() request: RequestWithContext,
-  ) {
-    return this.scheduleReviewService.getAll(
-      query,
-      forwardedRequestContext(request),
-    );
+  all(@Query() query: Record<string, string>) {
+    return this.scheduleReviewService.getAll(query);
   }
 
   @Post('schedule/requests/:id/approve')
@@ -137,11 +124,8 @@ export class ScheduleController {
 
   @Get('schedule/requests/:id')
   @Roles(...SCHEDULE_MANAGERS)
-  info(@Param('id') id: string, @Req() request: RequestWithContext) {
-    return this.scheduleReviewService.getInfo(
-      id,
-      forwardedRequestContext(request),
-    );
+  info(@Param('id') id: string) {
+    return this.scheduleReviewService.getInfo(id);
   }
 
   @Patch('schedule/requests/:id')

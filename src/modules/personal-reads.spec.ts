@@ -14,7 +14,6 @@ describe('Truy vấn dữ liệu nhân sự cá nhân', () => {
     const requests = { listMine: jest.fn().mockResolvedValue([]) };
     const service = new WorkRequestService(
       requests as unknown as WorkRequestRepository,
-      {} as never,
     );
 
     await expect(service.getMine({ month: '2026-09' }, user)).resolves.toEqual({
@@ -38,7 +37,6 @@ describe('Truy vấn dữ liệu nhân sự cá nhân', () => {
     const service = new AttendanceService(
       {} as never,
       attendance as unknown as AttendanceRecordRepository,
-      {} as never,
       {} as never,
       {} as never,
     );

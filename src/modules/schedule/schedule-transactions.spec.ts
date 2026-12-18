@@ -2,7 +2,6 @@ import type { AttendanceRecordRepository } from '../../repositories/attendance-r
 import type { ScheduleEntryRepository } from '../../repositories/schedule-entry.repository';
 import type { ScheduleRequestRepository } from '../../repositories/schedule-request.repository';
 import type { PolicyService } from '../policy/policy.service';
-import type { UserClientService } from '../user-client/user-client.service';
 import { ScheduleEntryStore } from './schedule-entry-store';
 import { ScheduleReviewService } from './schedule-review.service';
 import { ScheduleService } from './schedule.service';
@@ -146,7 +145,6 @@ describe('Lưu lịch và chấm công trong cùng transaction', () => {
       entryRepo,
       attendance as unknown as AttendanceRecordRepository,
       entryStore,
-      {} as UserClientService,
     );
     return {
       service,

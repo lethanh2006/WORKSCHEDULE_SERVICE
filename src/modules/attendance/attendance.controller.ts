@@ -13,7 +13,6 @@ import { Authenticated, Roles } from '../../common/decorators/access.decorator';
 import { SCHEDULE_MANAGERS } from '../../common/enums/role.enum';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import type { RequestWithContext } from '../../common/interfaces/request-context.interface';
-import { forwardedRequestContext } from '../../common/utils/request.util';
 import { AttendanceService } from './attendance.service';
 import { ScanAttendanceDto } from './dto/scan-attendance.dto';
 
@@ -47,19 +46,13 @@ export class AttendanceController {
 
   @Get('today')
   @Roles(...SCHEDULE_MANAGERS)
-  today(@Req() request: RequestWithContext) {
-    return this.attendanceService.getToday(forwardedRequestContext(request));
+  today() {
+    return this.attendanceService.getToday();
   }
 
   @Get('report')
   @Roles(...SCHEDULE_MANAGERS)
-  report(
-    @Query() query: Record<string, string>,
-    @Req() request: RequestWithContext,
-  ) {
-    return this.attendanceService.getReport(
-      query,
-      forwardedRequestContext(request),
-    );
+  report(@Query() query: Record<string, string>) {
+    return this.attendanceService.getReport(query);
   }
 }

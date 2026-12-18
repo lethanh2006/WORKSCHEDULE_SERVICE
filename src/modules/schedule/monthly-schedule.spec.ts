@@ -5,7 +5,6 @@ import type { AttendanceRecordRepository } from '../../repositories/attendance-r
 import type { ScheduleEntryRepository } from '../../repositories/schedule-entry.repository';
 import type { ScheduleRequestRepository } from '../../repositories/schedule-request.repository';
 import type { PolicyService } from '../policy/policy.service';
-import type { UserClientService } from '../user-client/user-client.service';
 import { ScheduleEntryStore } from './schedule-entry-store';
 import { normalizeScheduleEntries } from './schedule-entry-validator';
 import { ScheduleReviewService } from './schedule-review.service';
@@ -69,7 +68,6 @@ function harness(existingEntries: object[] = []) {
     deleteByRequest: jest.fn().mockResolvedValue(undefined),
   };
   const policies = { getActivePolicy: jest.fn().mockResolvedValue(policy) };
-  const users = { enrichRows: jest.fn() };
   const requestRepo = requests as unknown as ScheduleRequestRepository;
   const entryRepo = entries as unknown as ScheduleEntryRepository;
   const entryStore = new ScheduleEntryStore(requestRepo, entryRepo);
@@ -84,9 +82,8 @@ function harness(existingEntries: object[] = []) {
     entryRepo,
     {} as AttendanceRecordRepository,
     entryStore,
-    users as unknown as UserClientService,
   );
-  return { service, review, requests, entries, policies, users };
+  return { service, review, requests, entries, policies };
 }
 
 describe('Lịch tháng - phạm vi và ngày Việt Nam', () => {
@@ -239,14 +236,13 @@ describe('Lịch tháng - phạm vi và ngày Việt Nam', () => {
   });
 
   it('danh sách tháng trả entry của từng nhân viên cho bảng lịch admin', async () => {
-    const { review, requests, entries, users } = harness();
+    const { review, requests, entries } = harness();
     requests.list.mockResolvedValue([{ _id: 'a' }, { _id: 'b' }]);
     entries.listByRequests.mockResolvedValue([
       { ...day('2026-10-07'), request_id: 'b' },
     ]);
-    users.enrichRows.mockResolvedValue([{ _id: 'a' }, { _id: 'b' }]);
 
-    const result = await review.getAll({ month: '2026-10' }, {} as never);
+    const result = await review.getAll({ month: '2026-10' });
 
     expect(result.data[0].entries).toEqual([]);
     expect(result.data[1].entries).toEqual([

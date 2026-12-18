@@ -6,7 +6,6 @@ import {
 import type { EntityManager } from 'typeorm';
 
 import { type AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
-import type { ForwardedRequestContext } from '../../common/utils/request.util';
 import {
   scheduleMonthRange,
   vietnamDateKey,
@@ -17,7 +16,6 @@ import {
   ScheduleRequestRepository,
   type ScheduleRequestRow,
 } from '../../repositories/schedule-request.repository';
-import { UserClientService } from '../user-client/user-client.service';
 import {
   BulkApproveScheduleDto,
   RejectScheduleRequestDto,
@@ -44,38 +42,29 @@ export class ScheduleReviewService {
     private readonly entries: ScheduleEntryRepository,
     private readonly attendanceRecords: AttendanceRecordRepository,
     private readonly scheduleEntryStore: ScheduleEntryStore,
-    private readonly userClient: UserClientService,
   ) {}
 
-  async getPending(
-    query: Record<string, string>,
-    context: ForwardedRequestContext,
-  ) {
+  async getPending(query: Record<string, string>) {
     try {
-      const rows = await this.requests.listPending(requestPeriod(query));
-      const data = await this.userClient.enrichRows(rows, context);
+      const data = await this.requests.listPending(requestPeriod(query));
       return { success: true, count: data.length, data };
     } catch (error) {
       rethrowOrFail(error, 'Server Error');
     }
   }
 
-  async getAll(
-    query: Record<string, string>,
-    context: ForwardedRequestContext,
-  ) {
+  async getAll(query: Record<string, string>) {
     try {
       // status lấy từ query; giá trị lạ chỉ khiến truy vấn không khớp dòng nào.
       const rows = await this.requests.list(
         requestPeriod(query),
         query.status && query.status !== 'all' ? query.status : undefined,
       );
-      const enriched = await this.userClient.enrichRows(rows, context);
       const monthEntries = await this.entries.listByRequests(
         rows.map((row) => row._id),
       );
       const entriesByRequest = groupEntriesByRequest(monthEntries);
-      const data = enriched.map((request) => ({
+      const data = rows.map((request) => ({
         ...request,
         entries: entriesByRequest.get(String(request._id)) || [],
       }));
@@ -85,7 +74,7 @@ export class ScheduleReviewService {
     }
   }
 
-  async getInfo(id: string, context: ForwardedRequestContext) {
+  async getInfo(id: string) {
     try {
       const request = await this.requests.findById(id);
       if (!request) {
@@ -95,8 +84,7 @@ export class ScheduleReviewService {
         });
       }
       const entries = await this.entries.findByRequest(id);
-      const enriched = await this.userClient.enrichOne(request, context);
-      return { success: true, data: { ...enriched, entries } };
+      return { success: true, data: { ...request, entries } };
     } catch (error) {
       rethrowOrFail(error, 'Server Error');
     }

@@ -2,7 +2,6 @@ import type { AuthenticatedUser } from '../../common/interfaces/authenticated-us
 import type { AttendanceRecordRepository } from '../../repositories/attendance-record.repository';
 import type { ScheduleEntryRepository } from '../../repositories/schedule-entry.repository';
 import type { ScheduleRequestRepository } from '../../repositories/schedule-request.repository';
-import type { UserClientService } from '../user-client/user-client.service';
 import { ScheduleEntryStore } from './schedule-entry-store';
 import { ScheduleReviewService } from './schedule-review.service';
 
@@ -23,7 +22,6 @@ function build(
     entryRepo,
     attendance as unknown as AttendanceRecordRepository,
     new ScheduleEntryStore(requestRepo, entryRepo),
-    {} as UserClientService,
   );
 }
 

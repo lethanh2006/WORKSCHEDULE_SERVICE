@@ -3,7 +3,6 @@ import type { AttendanceRecordRepository } from '../../repositories/attendance-r
 import type { QrTokenRepository } from '../../repositories/qr-token.repository';
 import type { ScheduleEntryRepository } from '../../repositories/schedule-entry.repository';
 import type { ScheduleRequestRepository } from '../../repositories/schedule-request.repository';
-import type { UserClientService } from '../user-client/user-client.service';
 import { AttendanceService } from './attendance.service';
 
 describe('AttendanceService - QR dùng chung theo từng nhân viên', () => {
@@ -53,7 +52,6 @@ describe('AttendanceService - QR dùng chung theo từng nhân viên', () => {
       attendance as unknown as AttendanceRecordRepository,
       entries as unknown as ScheduleEntryRepository,
       requests as unknown as ScheduleRequestRepository,
-      {} as UserClientService,
     );
 
     return {

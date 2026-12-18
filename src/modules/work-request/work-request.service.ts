@@ -8,9 +8,7 @@ import {
 } from '@nestjs/common';
 
 import { type AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
-import type { ForwardedRequestContext } from '../../common/utils/request.util';
 import { WorkRequestRepository } from '../../repositories/work-request.repository';
-import { UserClientService } from '../user-client/user-client.service';
 import {
   CreateWorkRequestDto,
   RejectWorkRequestDto,
@@ -19,10 +17,7 @@ import { normalizeWorkRequest } from './work-request-validator';
 
 @Injectable()
 export class WorkRequestService {
-  constructor(
-    private readonly requests: WorkRequestRepository,
-    private readonly userClient: UserClientService,
-  ) {}
+  constructor(private readonly requests: WorkRequestRepository) {}
 
   async create(dto: CreateWorkRequestDto, user: AuthenticatedUser) {
     try {
@@ -159,20 +154,16 @@ export class WorkRequestService {
     }
   }
 
-  async getAdmin(
-    query: Record<string, string>,
-    context: ForwardedRequestContext,
-  ) {
+  async getAdmin(query: Record<string, string>) {
     try {
       const startAt = this.monthRange(query.month);
-      const rows = await this.requests.listForAdmin({
+      const data = await this.requests.listForAdmin({
         ...(startAt ? { startAt } : {}),
         ...(query.type && query.type !== 'all' ? { type: query.type } : {}),
         ...(query.status && query.status !== 'all'
           ? { status: query.status }
           : {}),
       });
-      const data = await this.userClient.enrichRows(rows, context);
       return { success: true, count: data.length, data };
     } catch (error) {
       this.rethrowOrFail(error, 'Không thể tải danh sách đơn.');

@@ -83,7 +83,9 @@ async function main() {
     if (request.url === '/api/auth/introspect') {
       response.statusCode = identity ? 200 : 401;
       response.end(JSON.stringify({valid:Boolean(identity), user:identity}));
-    } else if (request.url === '/api/user/user/all') response.end(JSON.stringify({users}));
+    } else if (request.url === '/api/user/user/all') response.end(JSON.stringify({users:users.map(({_id,username})=>({_id,username}))}));
+    // Gateway gọi Auth bằng header ký x-user-payload, không chuyển tiếp Bearer token.
+    else if (request.url === '/api/auth/users' && JSON.parse(Buffer.from(request.headers['x-user-payload'] || 'e30=', 'base64').toString()).role === 'admin') response.end(JSON.stringify({users:users.map(({_id,email,role})=>({_id,email,role}))}));
     else if (request.url === '/api/user/me' && identity) response.end(JSON.stringify({user:identity}));
     else { response.statusCode=404; response.end('{}'); }
   });
@@ -118,6 +120,8 @@ async function main() {
   await call('POST','/schedule/requests',users[1],{month,entries:[entry()]},400);
   const list=await call('GET',`/schedule/all?month=${month}`,users[0],undefined,200);
   assert.equal(list.data.find(request=>request._id===id).entries.length,dates.length);
+  // Workschedule chỉ trả employee_id; Gateway gắn tên từ User, email và vai trò từ Auth.
+  assert.deepEqual(list.data.find(request=>request._id===id).employee,{_id:users[1]._id,username:users[1].username,email:users[1].email,role:'user'});
   await call('POST',`/schedule/requests/${id}/reject`,users[0],{reason:'Điều chỉnh ca'},200);
   const competing=await Promise.all(['morning','afternoon'].map(period=>call('POST',`/schedule/requests/${id}/resubmit`,users[1],{entries:dates.map(date=>entry(date,'remote',period))})));
   assert.equal(competing.filter(result=>result.status===200).length,1,'Only one resubmit may succeed');

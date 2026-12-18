@@ -15,7 +15,6 @@ import { Authenticated, Roles } from '../../common/decorators/access.decorator';
 import { SCHEDULE_MANAGERS } from '../../common/enums/role.enum';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import type { RequestWithContext } from '../../common/interfaces/request-context.interface';
-import { forwardedRequestContext } from '../../common/utils/request.util';
 import {
   CreateWorkRequestDto,
   RejectWorkRequestDto,
@@ -63,14 +62,8 @@ export class WorkRequestController {
 
   @Get('admin')
   @Roles(...SCHEDULE_MANAGERS)
-  admin(
-    @Query() query: Record<string, string>,
-    @Req() request: RequestWithContext,
-  ) {
-    return this.workRequestService.getAdmin(
-      query,
-      forwardedRequestContext(request),
-    );
+  admin(@Query() query: Record<string, string>) {
+    return this.workRequestService.getAdmin(query);
   }
 
   @Post(':id/approve')

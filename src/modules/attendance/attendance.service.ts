@@ -7,7 +7,6 @@ import {
 } from '@nestjs/common';
 
 import { type AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
-import type { ForwardedRequestContext } from '../../common/utils/request.util';
 import {
   AttendanceRecordRepository,
   type AttendanceRecordRow,
@@ -16,7 +15,6 @@ import {
 import { QrTokenRepository } from '../../repositories/qr-token.repository';
 import { ScheduleEntryRepository } from '../../repositories/schedule-entry.repository';
 import { ScheduleRequestRepository } from '../../repositories/schedule-request.repository';
-import { UserClientService } from '../user-client/user-client.service';
 import { ScanAttendanceDto } from './dto/scan-attendance.dto';
 
 function dateRange(query: Record<string, string>): DateRange {
@@ -33,7 +31,6 @@ export class AttendanceService {
     private readonly attendanceRecords: AttendanceRecordRepository,
     private readonly entries: ScheduleEntryRepository,
     private readonly requests: ScheduleRequestRepository,
-    private readonly userClient: UserClientService,
   ) {}
 
   async generateQrToken() {
@@ -142,28 +139,23 @@ export class AttendanceService {
     }
   }
 
-  async getToday(context: ForwardedRequestContext) {
+  async getToday() {
     try {
-      const rows = await this.attendanceRecords.listCheckedIn(
+      const data = await this.attendanceRecords.listCheckedIn(
         this.vietnamDate(new Date()),
       );
-      const data = await this.userClient.enrichRows(rows, context);
       return { success: true, count: data.length, data };
     } catch {
       this.fail('Lỗi hệ thống');
     }
   }
 
-  async getReport(
-    query: Record<string, string>,
-    context: ForwardedRequestContext,
-  ) {
+  async getReport(query: Record<string, string>) {
     try {
-      const rows = await this.attendanceRecords.listReport(
+      const data = await this.attendanceRecords.listReport(
         query.employee_id || undefined,
         dateRange(query),
       );
-      const data = await this.userClient.enrichRows(rows, context);
       return { success: true, count: data.length, data };
     } catch {
       this.fail('Lỗi hệ thống');
