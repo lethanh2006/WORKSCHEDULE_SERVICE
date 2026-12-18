@@ -11,23 +11,23 @@ import {
 @Index('attendance_qr_tokens_expires', ['expiresAt'])
 export class AttendanceQrTokenEntity {
   @PrimaryColumn('text')
-  id: string;
+  id!: string;
 
   @Column({ type: 'text', unique: true })
-  token: string;
+  token!: string;
 
   @Column({ type: 'timestamptz' })
-  date: Date;
+  date!: Date;
 
   @Column({ name: 'expires_at', type: 'timestamptz' })
-  expiresAt: Date;
+  expiresAt!: Date;
 
   @Column({ type: 'integer', default: 0 })
-  v: number;
+  v!: number;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
-  createdAt: Date;
+  createdAt!: Date;
 
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
-  updatedAt: Date;
+  updatedAt!: Date;
 }

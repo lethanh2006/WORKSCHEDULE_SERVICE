@@ -27,10 +27,10 @@ export type WorkPeriod = 'full_day' | 'morning' | 'afternoon';
 @Unique('schedule_entries_request_id_date_key', ['requestId', 'date'])
 export class ScheduleEntryEntity {
   @PrimaryColumn('text')
-  id: string;
+  id!: string;
 
   @Column({ name: 'request_id', type: 'text' })
-  requestId: string;
+  requestId!: string;
 
   /** Chỉ để khai báo khóa ngoại; code đọc và ghi qua `requestId`. */
   @ManyToOne(() => ScheduleRequestEntity, { onDelete: 'CASCADE' })
@@ -41,23 +41,23 @@ export class ScheduleEntryEntity {
   request?: ScheduleRequestEntity;
 
   @Column({ type: 'timestamptz' })
-  date: Date;
+  date!: Date;
 
   @Column({ type: 'text' })
-  type: ScheduleEntryType;
+  type!: ScheduleEntryType;
 
   @Column({ type: 'text', default: 'full_day' })
-  period: WorkPeriod;
+  period!: WorkPeriod;
 
   @Column({ type: 'text', nullable: true })
-  note: string | null;
+  note!: string | null;
 
   @Column({ type: 'integer', default: 0 })
-  v: number;
+  v!: number;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
-  createdAt: Date;
+  createdAt!: Date;
 
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
-  updatedAt: Date;
+  updatedAt!: Date;
 }

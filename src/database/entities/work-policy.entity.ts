@@ -14,7 +14,7 @@ export const WORK_POLICY_SINGLETON_KEY = 'default';
 @Check('work_policy_singleton_key_check', "singleton_key = 'default'")
 export class WorkPolicyEntity {
   @PrimaryColumn('text')
-  id: string;
+  id!: string;
 
   @Column({
     name: 'singleton_key',
@@ -22,26 +22,26 @@ export class WorkPolicyEntity {
     unique: true,
     default: WORK_POLICY_SINGLETON_KEY,
   })
-  singletonKey: typeof WORK_POLICY_SINGLETON_KEY;
+  singletonKey!: typeof WORK_POLICY_SINGLETON_KEY;
 
   @Column({ name: 'registration_start', type: 'timestamptz' })
-  registrationStart: Date;
+  registrationStart!: Date;
 
   @Column({ name: 'registration_end', type: 'timestamptz' })
-  registrationEnd: Date;
+  registrationEnd!: Date;
 
   @Column({ type: 'boolean', default: true })
-  locked: boolean;
+  locked!: boolean;
 
   @Column({ name: 'updated_by', type: 'text', nullable: true })
-  updatedBy: string | null;
+  updatedBy!: string | null;
 
   @Column({ type: 'integer', default: 0 })
-  v: number;
+  v!: number;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
-  createdAt: Date;
+  createdAt!: Date;
 
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
-  updatedAt: Date;
+  updatedAt!: Date;
 }
